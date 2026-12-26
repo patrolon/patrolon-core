@@ -6,6 +6,9 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,11 +22,23 @@ import (
 	"github.com/patrolon/patrolon-core/src/migrations"
 )
 
+// The fixtures ship with the protocol module: the version in go.mod, or the
+// local copy when a go.work points at one.
+func protocolDir(t *testing.T) string {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}",
+		"github.com/patrolon/patrolon-protocol").Output()
+	if err != nil {
+		t.Fatalf("locate patrolon-protocol: %v", err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
 func example[T any](t *testing.T, name string) T {
 	t.Helper()
 	var v T
 	var e envelope.Envelope
-	raw, err := os.ReadFile("../../../../patrolon-protocol/examples/" + name) //nolint:gosec // fixed test files
+	raw, err := os.ReadFile(filepath.Join(protocolDir(t), "examples", name)) //nolint:gosec // fixed test files
 	if err == nil {
 		err = json.Unmarshal(raw, &e)
 	}

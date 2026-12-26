@@ -200,9 +200,8 @@ are on the [Docker integration page](https://patrolon.dev/docs/en/integrations/d
 
 ## Build from the sources
 
-This depends on folders outside this repository. `patrolon-protocol` is always
-needed; `patrolon-admin`, `patrolon-agent-linux` and `patrolon-dockerproxy` for
-the profiles; all next to `patrolon-core`. Save the example above as `patrolon-core/compose.yaml` and this
+Core builds from this repository alone. The profiles also need `patrolon-admin`,
+`patrolon-agent-linux` and `patrolon-dockerproxy` next to `patrolon-core`. Save the example above as `patrolon-core/compose.yaml` and this
 as `patrolon-core/compose.override.yaml`, then run
 `docker compose up -d --build` in `patrolon-core`.
 
@@ -211,8 +210,6 @@ services:
   core:
     build:
       context: .
-      additional_contexts:
-        protocol: ../patrolon-protocol
   admin:
     build:
       context: ../patrolon-admin
@@ -221,8 +218,7 @@ services:
       context: ../patrolon-dockerproxy
   agent:
     build:
-      context: ..
-      dockerfile: patrolon-agent-linux/Dockerfile
+      context: ../patrolon-agent-linux
       target: agent
 ```
 
@@ -404,7 +400,7 @@ docker compose up -d                             # add --profile full if used
 ## Development
 
 Core runs on the host with live reload (`air`, fetched by `make dev`). It needs
-Go, `patrolon-protocol` checked out next to this repository, and a PostgreSQL of its own, for example:
+Go and a PostgreSQL of its own, for example:
 
 ```sh
 docker run -d --rm --name patrolon-db -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:17-alpine

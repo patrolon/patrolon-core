@@ -1,9 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directories:
-      - "/"
-      - "/.github/actions/*"
+    directory: "/"
     schedule:
       interval: weekly
     # New releases wait a week, so a compromised one is likelier to be pulled first.
