@@ -1,0 +1,4 @@
+rules:
+  # The "$/..." form it asks for is not understood by actionlint yet.
+  self-repository:
+    disable: true

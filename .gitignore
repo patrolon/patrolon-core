@@ -1,0 +1,13 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+tmp/
+bin/
+*.test
+coverage.out
+*.p8
+graphify-out/
+# Saved from docs/USAGE.md.
+compose.yaml
+compose.override.yaml

@@ -1,0 +1,15 @@
+root = "."
+tmp_dir = "tmp"
+
+[build]
+  cmd = "go build -o ./tmp/patrolon-core ./src/cmd/core"
+  entrypoint = ["./tmp/patrolon-core", "serve"]
+  include_ext = ["go", "sql"]
+  include_dir = ["src"]
+  exclude_regex = ["_test\\.go"]
+  send_interrupt = true
+  kill_delay = "2s"
+
+[misc]
+  # tmp can hold the development master key.
+  clean_on_exit = false
