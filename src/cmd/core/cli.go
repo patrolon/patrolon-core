@@ -37,7 +37,9 @@ func withServices(ctx context.Context, fn func(context.Context, *auth.Registry, 
 	if err != nil {
 		return err
 	}
-	return fn(ctx, &auth.Registry{DB: pool, Box: box, PublicURLs: cfg.PublicURLs}, notify.New(pool, box))
+	notifier := notify.New(pool, box)
+	notifier.RelayURL = cfg.RelayURL
+	return fn(ctx, &auth.Registry{DB: pool, Box: box, PublicURLs: cfg.PublicURLs}, notifier)
 }
 
 // pair prints a single use code, and for phones a QR code.

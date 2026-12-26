@@ -19,7 +19,7 @@ flowchart LR
   M[patrolon-mobile] -- "REST + WebSocket" --> C
   AD[patrolon-admin] -- "REST + WebSocket" --> C
   C -- "ntfy / webhook / Telegram" --> N[Kullanıcının kanalları]
-  C -- "Native Push: imzalı + şifreli" --> R["patrolon-relay (yayıncı işletir)"] --> APNS[APNs / FCM] --> M
+  C -- "Native Push (PATROLON_RELAY_URL)" --> APNS[APNs / FCM] --> M
   M --- L[(Yerel SQLite)]
 ```
 
@@ -33,7 +33,6 @@ flowchart LR
 | **Agent** | Host ve Docker metrikleri, Docker olayları, çevrimdışı tampon, yeniden bağlanma | Port dinlemez, komut çalıştırmaz |
 | **Mobile** | İzleme ekranları, son durumu saklama, bildirim tercihleri, uygulama kilidi | Altyapıya doğrudan bağlanmaz, arka planda izleme yapmaz |
 | **Admin** | Eşleştirme kodu ve QR, cihaz ve agent silme, anlık bağlantılar, bildirim kanalları, API anahtarları | İzleme dashboard'u değildir, veritabanına bağlanmaz |
-| **Relay** | Davetli kayıt, imza ve kota doğrulama, şifreli bildirimi APNs/FCM'e iletme, bağlantı kaydı | İçerik ve token saklamaz, içeriği okuyamaz, Core veritabanına bağlanmaz |
 
 ## 3. Depolar
 
@@ -48,12 +47,11 @@ patrolon/
 ├── patrolon-agent-truenas/ TrueNAS API'sini okuyan agent (bkz. docs/TRUENAS.md)
 ├── patrolon-protocol/      ortak Go tipleri + JSON şemaları (Apache-2.0)
 ├── patrolon-mobile/        src/
-├── patrolon-admin/         src/ (React, TypeScript, Vite)
-└── patrolon-relay/         src/{cmd,internal,migrations}
+└── patrolon-admin/         src/ (React, TypeScript, Vite)
 ```
 
 - Yeni agent türleri `patrolon-agent-<ad>` olarak ayrı depo olur (ör. `patrolon-agent-homeip`).
-- Core, agent ve relay `patrolon-protocol`'ü sürümlü Go modülü olarak kullanır. Yerelde `go.work` bağlar.
+- Core ve agent'lar `patrolon-protocol`'ü sürümlü Go modülü olarak kullanır. Yerelde `go.work` bağlar.
 - **Bedeli:** protokol değişikliği birden fazla depoda koordine edilir ve protocol için etiket basmak gerekir. Monorepo'ya göre kazanç bağımsız sürüm ve katkıdır.
 
 ### Adlar ve adresler
@@ -62,10 +60,10 @@ patrolon/
 |---|---|
 | GitHub organizasyonu | `github.com/patrolon` (depolar MVP'ye kadar private) |
 | Lisans | AGPL-3.0-or-later + App Store için §7 ek izni; `patrolon-protocol` Apache-2.0 |
-| Go modül yolları | `github.com/patrolon/patrolon-{core,agent-linux,dockerproxy,protocol,relay}` |
+| Go modül yolları | `github.com/patrolon/patrolon-{core,agent-linux,dockerproxy,protocol}` |
 | Domain | `patrolon.dev` (Cloudflare) |
 | Landing | `patrolon.dev`; `patrolon-docs` içinde (ana sayfa; kılavuz `/docs/`) |
-| Relay | `relay.patrolon.dev`; şimdilik yalnız yayıncının kendi kullanımı (`registration = invite`) |
+| Native Push adresi | `PATROLON_RELAY_URL`; varsayılan `relay.patrolon.dev`, henüz yayında değil (TODO) |
 | Uygulama kimliği | `com.patrolon.app`, yayıncı: kişisel Apple hesabı |
 | İletişim | `contact@patrolon.dev` (yönlendirme) |
 | İmajlar | `ghcr.io/patrolon/…` |
@@ -91,7 +89,7 @@ patrolon/
 | `incident` | Saf kural motoru ve yaşam döngüsü |
 | `metrics` | Yazma, rollup, sorgu |
 | `checks` | HTTP/TCP zamanlayıcı ve worker pool |
-| `outbox`, `notify`, `push` | Güvenilir bildirim; Native Push (relay istemcisi), ntfy, webhook, Telegram |
+| `outbox`, `notify`, `push` | Güvenilir bildirim; Native Push, ntfy, webhook, Telegram |
 | `admin`, `presence` | Yönetici işlemleri, anlık bağlantı durumu |
 | `integration` | Entegrasyon arayüzü ve kayıt listesi |
 
@@ -209,94 +207,33 @@ Mobilin ve admin'in kimlik sonrası tüm işleri buradan yürür.
 
 | Kanal | Not |
 |---|---|
-| Native Push | Relay üzerinden; ilk aşamada yalnız yayıncının kurulumu, en son fazda gelir |
+| Native Push | Adres `PATROLON_RELAY_URL` veya kanal ayarı; `relay.patrolon.dev` henüz yayında değil (TODO) |
 | ntfy | Kendi sunucusu veya `ntfy.sh`; `ntfy.sh` seçilirse içerik oraya açık gider |
 | Webhook, Telegram | Kullanıcının kendi adresi veya botu |
 
 Kanallar sunucu ayarıdır, admin'den girilir ve "test gönder" ile denenir; birden fazlası birlikte açılabilir. Her telefon yalnız hangi olayları almak istediğini seçer.
 
-### Native Push
-
-Uygulama mağazadan tek yayıncıyla dağıtılır; herkes geri kalan her şeyi kendi sunucusunda çalıştırır. **Tek istisna relay'dir:** APNs/FCM anahtarları yayıncıda kalır ve kullanıcılara dağıtılmaz.
-
-```
-Core outbox → şifrele → relay (HTTPS) → APNs/FCM → telefon çözer
-```
-
-- Relay yalnızca platform, push token, şifreli içerik, gönderen IP ve zamanı görür.
-
 ### Push şifrelemesi
 
 - Algoritma **AES-256-GCM**; platform kütüphaneleri (CryptoKit, `javax.crypto`, Go `crypto/cipher`) kullanılır, kendi algoritmamız yazılmaz.
-- Core her telefon için ayrı, rastgele 256 bit anahtar üretir. Anahtar eşleştirme QR'ı ile geçer; relay'e hiç gitmez.
+- Core her telefon için ayrı, rastgele 256 bit anahtar üretir. Anahtar eşleştirme QR'ı ile geçer.
 - Kod elle girilirse anahtar ağdan geçer, bu yol şifreli bağlantı ister.
 - Her mesajda yeni nonce; sürüm, anahtar numarası, `notification_id` ve zaman damgası bulunur.
 - Telefonda Keychain/Keystore'da saklanır; bildirim eklentisi kilitli ekranda erişebilmelidir. Core'da diğer sırlar gibi şifreli tutulur.
 - Cihaz iptalinde anahtar silinir. Testler: nonce tekrarı yok, anahtar loga yazılmıyor, bozuk veya tekrar gönderilen mesaj reddediliyor.
 
 - iOS'ta çözme Notification Service Extension, Android'de FCM data mesajı ile yapılır; ikisi de native kod gerektirir.
-- Relay içerik ve token saklamaz; bağlantı kaydı tutar (aşağıda). Sonucu (gitti, token geçersiz, hata) yanıtta döner.
 - Token bazlı gönderim, topic yok, Expo push servisi yok.
 - Core uygulamanın açık olup olmadığına bakmaz; her zaman push yollar ve WebSocket'e yazar. Ön plandaki uygulama banner'ı bastırır. `notification_id` tekilleştirir.
 - Token'ları Core yönetir: eşleştirmede ve her açılışta kayıt, profil silinince kaldırma, APNs/FCM geçersiz derse otomatik silme.
-- Relay adres randevusu yapmaz; değişen ev IP'si domain/DDNS veya VPN ile çözülür.
-
-### Core ile relay el sıkışması (davetli kayıt)
-
-1. Relay yöneticisi `patrolon-relay invite` ile tek kullanımlık, süreli bir davet kodu üretir.
-2. Core Ed25519 anahtar çifti üretir; davet kodu ve açık anahtarla kayıt olur. Özel anahtar Core'dan çıkmaz.
-3. Relay yalnızca açık anahtarı ve kurulum durumunu saklar; sızsa da taklit için kullanılamaz.
-4. Her gönderim zaman damgası ve nonce ile imzalanır. Relay imzayı, durumu ve kotayı doğrular.
-5. Yönetici kurulumu askıya alabilir veya iptal edebilir.
-
-- **IP beyaz listesi zorunlu değildir;** statik IP istenmez. Kurulum bazında isteğe bağlı açılabilir.
-- `registration = invite | open`. İlk aşamada `invite` (yalnız yayıncı ve davetliler); `open` modunda davet kodu istenmez, geri kalan akış aynıdır.
-- Daveti olmayan kullanıcı ntfy, webhook veya Telegram kullanır.
-- Geçici olarak relay'e IP beyaz listesi eklenebilir (birden fazla WAN adresi yazılabilir).
-
-**Gönderim tutamacı** (`open` moduna geçmeden önce eklenir): telefon push token'ını relay'e bir kez verir, relay şifreleyip geri döner; Core token yerine bu kapalı zarfı saklar ve yollar.
-
-### Relay iç yapısı
-
-Ayrı servis (`patrolon-relay`), tek binary, kendi veritabanı.
-
-| Parça | İçerik |
-|---|---|
-| API | `POST /v1/instances` (kayıt), `POST /v1/notifications` (gönderim), `/healthz` |
-| CLI | `invite`, `instances list`, `instances suspend`, `instances revoke` |
-| Veritabanı (SQLite) | `invites` (kod hash'i, son kullanma), `instances` (açık anahtar, durum, kota), `connection_logs` |
-| Bellekte | hız sınırı sayaçları, kullanılmış nonce'lar |
-
-- Core kaydı `patrolon-core relay register <davet-kodu>` ile yapılır.
-- İmzalar kısa bir zaman penceresi içinde geçerlidir; tekrar gönderilen istek reddedilir.
-- Outbox tekrarında aynı bildirim iki kez görünmesin diye APNs `apns-collapse-id` ve FCM `collapse_key`, `notification_id`'den türetilir.
-- Gönderim senkrondur: relay APNs/FCM yanıtını bekler ve sonucu Core'a döner.
-- Relay'de kuyruk yoktur; eşzamanlı gönderim sınırlıdır. Doluysa `429` döner, bildirim Core outbox'ında bekler.
-- Trafik büyürse SQLite'tan PostgreSQL'e geçilir.
 
 ### Push modülü ve kuyruk
 
-Push, Core içinde ayrı bir modüldür; kuyruk PostgreSQL `outbox` tablosudur. Kafka veya RabbitMQ **kullanılmaz**: bildirim hacmi düşüktür, outbox zaten kalıcılık ve tekrar deneme sağlar, ek servis ev sunucusuna yük olur. Birden fazla Core kopyası, ölçülmüş bir outbox gecikmesi veya relay'de APNs beklemesinin darboğaz olması halinde yeniden değerlendirilir.
-
-### Relay bağlantı kaydı
-
-| Tutulur | Tutulmaz |
-|---|---|
-| zaman, kaynak IP ve port | bildirim içeriği, şifreli hali dahil |
-| `instance` kimliği, açık anahtar parmak izi | şifreleme anahtarı |
-| token'ın HMAC özeti (anahtarı veritabanı dışında) | ham push token |
-| olay türü (kayıt, gönderim, red), boyut, sonuç | host, container, kullanıcı adı |
-
-- Kayıtlar yalnızca eklenir, hash zinciriyle bütünlüğü korunur, diskte şifrelidir, erişim kısıtlıdır.
-- Bağlantı kaydı ayarlanabilir; ilk aşamada relay yalnız yayıncının kendi kurulumuna hizmet ettiği için kapalı veya kısa süreli tutulabilir, `open` öncesi açılır.
-- Saklama süresi ayarlanabilir; süre dolunca otomatik silinir. Varsayılan 1 yıl **geçicidir**, yayından önce bilişim avukatıyla netleştirilir (5651, KVKK).
-- Gizlilik politikasında açıkça yazılır. Bu tasarım tek başına yasal uyum garantisi değildir.
+Push, Core içinde ayrı bir modüldür; kuyruk PostgreSQL `outbox` tablosudur. Kafka veya RabbitMQ **kullanılmaz**: bildirim hacmi düşüktür, outbox zaten kalıcılık ve tekrar deneme sağlar, ek servis ev sunucusuna yük olur. Birden fazla Core kopyası, ölçülmüş bir outbox gecikmesi veya gönderim beklemesinin darboğaz olması halinde yeniden değerlendirilir.
 
 ### Bildirim kayıtları
 
 - Core `outbox` (bekleyen, deneme) ve `notification_log` (cihaz, olay, sonuç; 30 gün) tablolarını tutar. Uygulamadaki geçmiş `events` ve `incidents`'tan gelir.
-- Relay, Core'un veritabanına **bağlanmaz**. HTTP isteği alır, APNs/FCM'e iletir, sonucu yanıtta döner; tekrar denemeyi Core'un outbox'ı yapar.
-- Relay bağlantı kayıtlarını **kendi ayrı veritabanında** tutar.
 
 ## 13. Entegrasyonlar ve custom agent
 
@@ -308,8 +245,6 @@ Push, Core içinde ayrı bir modüldür; kuyruk PostgreSQL `outbox` tablosudur. 
 ## 14. Dağıtım
 
 Yayımlanan imajlar (`ghcr.io/patrolon/*`) ile kurulur; depoda compose dosyası tutulmaz, örnek `patrolon-core/docs/USAGE.md` içindedir: `core`, `postgres`, `agent`, `dockerproxy`, `admin`. Healthcheck, kalıcı volume, `.env`, advisory lock'lu migration. Uzak host için ayrı agent compose dosyası. Yedek: `pg_dump` + ayrı saklanan anahtar dosyası.
-
-Relay ayrı dağıtılır. Evde çalıştırıp Cloudflare Tunnel ile yayınlamak ücretsizdir; Go servisi Cloudflare Workers ücretsiz planında doğrudan çalışmaz. Karar relay fazında verilir.
 
 **Docker erişimi:** hazır socket proxy'ler konteyner dışa aktarma ve log okumaya izin verebildiği için kendi proxy'miz yalnızca ping, version, info, list, inspect, stats ve events uçlarını geçirir; inspect yanıtındaki `Env`, komut argümanları ve izin listesi dışındaki etiketler silinir.
 
@@ -349,7 +284,7 @@ Rate limit, istek boyutu sınırı, sıkı doğrulama, denetim kaydı.
 
 ## 17. Test, CI/CD
 
-Incident, dedup ve outbox için tablo testleri (`-race`), gerçek PostgreSQL ile entegrasyon, `patrolon-protocol` örnek mesajlarıyla sözleşme testi, sahte Docker API ile agent testi, sahte APNs/FCM ile relay testi (davet, imza, tekrar, kota, kayıt), mobilde ve admin'de Jest/Vitest + Testing Library. Her depoda kendi GitHub Actions'ı; `vX.Y.Z` etiketiyle amd64/arm64 imajlar GHCR'a.
+Incident, dedup ve outbox için tablo testleri (`-race`), gerçek PostgreSQL ile entegrasyon, `patrolon-protocol` örnek mesajlarıyla sözleşme testi, sahte Docker API ile agent testi, mobilde ve admin'de Jest/Vitest + Testing Library. Her depoda kendi GitHub Actions'ı; `vX.Y.Z` etiketiyle amd64/arm64 imajlar GHCR'a.
 
 ### Commit kontrolleri (lefthook)
 
@@ -369,10 +304,9 @@ Her deponun kendi `lefthook.yml` dosyası vardır.
 
 | Kullanım | Algoritma |
 |---|---|
-| Relay kaydında push token özeti | HMAC-SHA-256 (anahtar veritabanı dışında) |
 | Davet ve eşleştirme kodu | HMAC-SHA-256 (sunucu sırrıyla), kısa ömür ve deneme sınırı |
 | API anahtarı gibi uzun rastgele sırlar | SHA-256 |
-| Bağlantı kaydı hash zinciri, sertifika parmak izi | SHA-256 |
+| Sertifika parmak izi | SHA-256 |
 | İmza | Ed25519 |
 
 Admin parolası argon2id ile özetlenir (64 MiB, t=2, p=1; aynı anda en fazla 2 özetleme).
@@ -387,7 +321,7 @@ Admin parolası argon2id ile özetlenir (64 MiB, t=2, p=1; aynı anda en fazla 2
 | 3 | Mobil: QR, dashboard, host, container, incident, yerel DB, kilit | mobile, core | Simülatörde canlı ve çevrimdışı veri |
 | 4 | Outbox, ntfy, webhook, Telegram, admin ayarları | core, mobile, admin | Seçilen kanaldan bildirim |
 | 5 | Custom ingest, görünüm şeması, paketleme, dokümanlar | core, mobile, admin | `docs/USAGE.md` örneğiyle `docker compose up -d` kurulumu |
-| 6 | Relay ve Native Push | relay, core, mobile | Gerçek cihazda kapalı uygulamaya bildirim |
+| 6 | Native Push | core, mobile | Gerçek cihazda kapalı uygulamaya bildirim |
 | 7 | Landing (`patrolon-docs`) | docs | `patrolon.dev` yayında |
 
 ### Alt agent düzeni
@@ -399,7 +333,6 @@ Admin parolası argon2id ile özetlenir (64 MiB, t=2, p=1; aynı anda en fazla 2
 | Agent worker | `patrolon-agent-linux`, `patrolon-dockerproxy` | Go |
 | Mobile worker | `patrolon-mobile` | TypeScript, React Native |
 | Admin worker | `patrolon-admin` | TypeScript, React, Vite |
-| Relay worker (en son) | `patrolon-relay` | Go; native eklenti Swift, Kotlin |
 | Reviewer (yalnız okur) | hepsi | Go, TypeScript |
 
 Her worker yalnız kendi deposuna yazar ve commit atmaz. Her faz sonunda reviewer çalışır, manager doğrular ve graphify güncellenir.
@@ -411,18 +344,15 @@ Her worker yalnız kendi deposuna yazar ve commit atmaz. Her faz sonunda reviewe
 ## 19. Riskler ve açık noktalar
 
 - **App Store ek izni** metni yayından önce hukuken gözden geçirilmeli.
-- **Relay tek ortak bağımlılıktır:** çökerse Native Push durur; barındırma ve kötüye kullanım sorumluluğu yayıncıdadır.
 - **Core evle birlikte düşer:** elektrik veya internet kesilince bildirim gidemez.
 - **Düz HTTP:** yerel ağdaki biri token ve verileri okuyabilir.
 - **Telefon kaybı:** cihaz admin'den veya CLI'dan silinmeli; uygulama kilidi önerilir.
-- Sonraya bırakılan: relay barındırma yöntemi, relay kayıt süresi ve yasal sınıflandırma (`open` öncesi avukat).
 
 ## 20. Uygulama sırasında netleşenler
 
 - Core doğrudan `pgx` kullanır (sqlc ve `queries/` yok); custom görünüm şeması ayrı `views` tablosunda değil, `resources.view` sütunundadır. Compose PostgreSQL 17 kullanır ve portu dışarı açmaz.
 - Varsayılan `docker compose up` yalnız Core ve PostgreSQL başlatır; admin ve yerel agent `--profile full` ile gelir.
 - Core'un Ed25519 kimlik anahtarı eşleştirmede telefona sabitlenir ve her token alımında doğrulanır. Bu, düz HTTP'de gerçek Core'a canlı aktarım yapan bir aradaki sunucuyu engellemez; çözüm TLS'tir.
-- Relay'de `RELAY_REGISTRATION=open`, gönderim tutamacı eklenene kadar reddedilir.
 - Bildirim teslimi 24 saat boyunca yeniden denenir; her kanal ve telefon ayrı sırada işlenir.
 - Custom kaynak `DELETE /api/v1/ingest/resources/{externalId}` ile silinir; API anahtarı başına 500 kaynak sınırı vardır.
 - iOS push çözümü Notification Service Extension ile, Android'de `FirebaseMessagingService` ile yapılır. Şifreli alanın adı `ciphertext`.

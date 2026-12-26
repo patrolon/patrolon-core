@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/patrolon/patrolon-core/src/internal/notify"
 )
 
 // Config is the runtime configuration of Core.
@@ -33,6 +35,8 @@ type Config struct {
 	PoolPercent    float64
 	DriveCelsius   float64
 	HistoryDays    int
+	// RelayURL is the Native Push relay; empty keeps the built in one.
+	RelayURL string
 }
 
 // DefaultKeyFile holds the master key that encrypts stored secrets.
@@ -108,6 +112,10 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg.AdminRecovery = recovery
 	if placeholder(cfg.AdminToken) {
 		errs = append(errs, errors.New("PATROLON_ADMIN_TOKEN is an example value, generate one with: openssl rand -hex 32"))
+	}
+	cfg.RelayURL = get("PATROLON_RELAY_URL", "")
+	if cfg.RelayURL != "" && !notify.ValidURL(cfg.RelayURL) {
+		errs = append(errs, errors.New("PATROLON_RELAY_URL must be an http(s) url"))
 	}
 	cfg.KeyFile = get("PATROLON_KEY_FILE", DefaultKeyFile)
 	for _, raw := range list(get("PATROLON_PUBLIC_URLS", "")) {

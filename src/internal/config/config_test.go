@@ -71,3 +71,18 @@ func TestPlaceholderAdminToken(t *testing.T) {
 		}
 	}
 }
+
+func TestRelayURL(t *testing.T) {
+	load := func(value string) (Config, error) {
+		env := map[string]string{"PATROLON_DATABASE_URL": "postgres://x", "PATROLON_RELAY_URL": value}
+		return Load(func(k string) string { return env[k] })
+	}
+	if cfg, err := load("https://push.example.com"); err != nil || cfg.RelayURL != "https://push.example.com" {
+		t.Errorf("valid url: %q, %v", cfg.RelayURL, err)
+	}
+	for _, bad := range []string{"push.example.com", "ftp://push.example.com", "https://user@push.example.com", "https://"} {
+		if _, err := load(bad); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}

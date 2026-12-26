@@ -35,6 +35,8 @@ services:
       PATROLON_POOL_THRESHOLD: ${PATROLON_POOL_THRESHOLD:-80}
       PATROLON_DRIVE_TEMPERATURE_THRESHOLD: ${PATROLON_DRIVE_TEMPERATURE_THRESHOLD:-55}
       PATROLON_HISTORY_DAYS: ${PATROLON_HISTORY_DAYS:-90}
+      # Native Push address; relay.patrolon.dev is not live yet (TODO).
+      PATROLON_RELAY_URL: ${PATROLON_RELAY_URL:-}
       # Only the admin page's proxy may name the client address.
       PATROLON_TRUSTED_PROXIES: ${PATROLON_TRUSTED_PROXIES:-172.30.57.6}
     volumes:
@@ -304,7 +306,6 @@ Run inside the container: `docker compose exec core /patrolon-core <command>`.
 | `pair [--agent]` | code for a phone or an agent |
 | `devices list`, `devices revoke <id>` | revoking also erases the push key |
 | `apikey create <name>`, `apikey list`, `apikey revoke <id>` | custom ingest keys |
-| `relay register <invite> [url]` | enable Native Push |
 
 ## TLS
 

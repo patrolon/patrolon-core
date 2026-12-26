@@ -25,7 +25,6 @@
   <a href="https://github.com/patrolon/patrolon-agent-linux">🐧 Agent</a> ·
   <a href="https://github.com/patrolon/patrolon-dockerproxy">🚧 Docker proxy</a> ·
   <a href="https://github.com/patrolon/patrolon-protocol">📜 Protocol</a> ·
-  <a href="https://github.com/patrolon/patrolon-relay">📡 Relay</a>
 </p>
 
 </div>
@@ -61,7 +60,6 @@ flowchart LR
   core -->|read only| upsd[NUT server]
   core -->|HTTP and TCP checks| targets[Your services]
   core --> channels[ntfy, webhook, Telegram]
-  core -->|encrypted payload| relay[Push relay] --> push[APNs, FCM]
 ```
 
 ## 📖 Documentation

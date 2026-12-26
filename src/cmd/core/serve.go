@@ -83,6 +83,7 @@ func serve(ctx context.Context, args []string) error {
 		},
 	}
 	notifier := notify.New(pool, box)
+	notifier.RelayURL = cfg.RelayURL
 	sessions := auth.NewSessions(registry, cfg.AdminToken)
 	sessions.Passwords, sessions.Recovery = registry, cfg.AdminRecovery
 	if status, err := sessions.AdminStatus(startCtx); err != nil {

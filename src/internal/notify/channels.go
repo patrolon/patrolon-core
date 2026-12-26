@@ -3,6 +3,7 @@
 package notify
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -34,7 +35,8 @@ const (
 	ChannelNative   = "native"
 )
 
-// DefaultRelayURL is used when the native channel names none.
+// DefaultRelayURL is used when neither the native channel nor the Core
+// settings name one.
 const DefaultRelayURL = "https://relay.patrolon.dev"
 
 // masked stands for a stored secret in replies and keeps it on writes.
@@ -63,6 +65,9 @@ type Service struct {
 	Box          *secrets.Box
 	HTTP         *http.Client
 	TelegramBase string
+	// RelayURL is used when the native channel names none; empty means
+	// DefaultRelayURL.
+	RelayURL string
 }
 
 // New builds a Service with an HTTP client that does not follow redirects.
@@ -158,7 +163,7 @@ func (s *Service) Set(ctx context.Context, in clientmsg.Channel, actor string) e
 	}
 	if in.Type == ChannelNative {
 		if next["relayUrl"] == "" {
-			next["relayUrl"] = DefaultRelayURL
+			next["relayUrl"] = cmp.Or(s.RelayURL, DefaultRelayURL)
 		}
 		if next["relayUrl"] != current.settings["relayUrl"] {
 			if !fresh("invite") {
@@ -197,7 +202,8 @@ func (s *Service) Set(ctx context.Context, in clientmsg.Channel, actor string) e
 	return store.Audit(ctx, s.DB, actor, "channels.set", in.Type)
 }
 
-func validURL(s string) bool {
+// ValidURL accepts an http(s) url with a host and without credentials.
+func ValidURL(s string) bool {
 	u, err := url.Parse(s)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.User == nil
 }
@@ -205,11 +211,11 @@ func validURL(s string) bool {
 func validate(kind string, set map[string]string) error {
 	switch kind {
 	case ChannelNtfy:
-		if !validURL(set["url"]) || set["topic"] == "" {
+		if !ValidURL(set["url"]) || set["topic"] == "" {
 			return store.Invalid("ntfy needs an http(s) url and a topic")
 		}
 	case ChannelWebhook:
-		if !validURL(set["url"]) {
+		if !ValidURL(set["url"]) {
 			return store.Invalid("webhook needs an http(s) url")
 		}
 	case ChannelTelegram:
@@ -227,7 +233,7 @@ func validate(kind string, set map[string]string) error {
 // register creates the installation key and announces it to the relay. The
 // private key never leaves Core.
 func (s *Service) register(ctx context.Context, set map[string]string) error {
-	if !validURL(set["relayUrl"]) {
+	if !ValidURL(set["relayUrl"]) {
 		return store.Invalid("relayUrl must be an http(s) url")
 	}
 	public, private, err := ed25519.GenerateKey(rand.Reader)
