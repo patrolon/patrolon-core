@@ -57,3 +57,46 @@ func TestRelayURLOrder(t *testing.T) {
 		}
 	}
 }
+
+// The app asks for the notification permission only when this is true.
+func TestPushAvailable(t *testing.T) {
+	pool, err := database.Open(t.Context(), testdb.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if err := database.Migrate(t.Context(), pool, migrations.FS, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	box, err := secrets.LoadOrCreate(filepath.Join(t.TempDir(), "master.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(pool, box)
+	status := http.StatusForbidden
+	s.HTTP.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"instanceId":"i"}`))}, nil
+	})
+	check := func(step string, want bool) {
+		t.Helper()
+		got, err := s.PushAvailable(t.Context())
+		if err != nil || got != want {
+			t.Errorf("%s: available %v, %v; want %v", step, got, err, want)
+		}
+	}
+	native := clientmsg.Channel{Type: ChannelNative, Enabled: true, Settings: map[string]string{"invite": "code"}}
+	check("nothing configured", false)
+	if err := s.Set(t.Context(), native, "test"); err == nil {
+		t.Fatal("a refused registration was accepted")
+	}
+	check("relay refused", false)
+	status = http.StatusOK
+	if err := s.Set(t.Context(), native, "test"); err != nil {
+		t.Fatal(err)
+	}
+	check("registered", true)
+	if err := s.Set(t.Context(), clientmsg.Channel{Type: ChannelNative}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	check("channel off", false)
+}

@@ -174,6 +174,9 @@ func (a *API) handle(ctx context.Context, who auth.Identity, msgType string, raw
 			}
 			return nil, nil
 		})
+	case clientmsg.PushStatus:
+		available, err := a.Notify.PushAvailable(ctx)
+		return clientmsg.PushStatusResponse{Available: available}, err
 	case clientmsg.PushRegister:
 		return call(raw, func(p clientmsg.PushRegisterRequest) (any, error) { return nil, a.registerPush(ctx, who, p) })
 	case clientmsg.PushUnregister:

@@ -123,6 +123,15 @@ func (s *Service) List(ctx context.Context) ([]clientmsg.Channel, error) {
 	return out, nil
 }
 
+// PushAvailable reports whether Native Push is enabled and registered with a relay.
+func (s *Service) PushAvailable(ctx context.Context) (bool, error) {
+	c, err := s.load(ctx, ChannelNative)
+	if err != nil {
+		return false, err
+	}
+	return c.enabled && c.settings["instanceId"] != "", nil
+}
+
 // Set merges settings into one channel: missing keys are kept, empty values
 // remove. Enabling Native Push registers this installation with the relay when
 // it is not registered yet.

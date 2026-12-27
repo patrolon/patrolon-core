@@ -90,8 +90,8 @@ The full picture, limits included, is on the **[security page](https://patrolon.
 Image: `ghcr.io/patrolon/patrolon-core`. Release images carry an SBOM and build provenance and are signed with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) (keyless).
 
 ```sh
-cosign verify ghcr.io/patrolon/patrolon-core:0.0.2 \
-  --certificate-identity https://github.com/patrolon/patrolon-core/.github/workflows/ci.yml@refs/tags/v0.0.2 \
+cosign verify ghcr.io/patrolon/patrolon-core:0.0.3 \
+  --certificate-identity https://github.com/patrolon/patrolon-core/.github/workflows/ci.yml@refs/tags/v0.0.3 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 

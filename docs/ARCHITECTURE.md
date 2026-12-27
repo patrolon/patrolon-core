@@ -195,7 +195,7 @@ Hesap ve kullanıcı adı **yoktur**. Telefon ve agent için kimlik eşleştiril
 Mobilin ve admin'in kimlik sonrası tüm işleri buradan yürür.
 
 - **İstek/yanıt:** `{"v":1,"id":"…","type":"incidents.list","payload":{}}`; yanıt aynı `id` ile döner, hata `error.code` taşır. İstemci zaman aşımı uygular.
-- **İstekler:** `overview.get`, `hosts.list|get`, `resources.list|get`, `metrics.query`, `metrics.latest`, `availability.get`, `integrations.list`, `events.list`, `incidents.list|ack`, `devices.revoke` (cihaz yalnız kendi kimliğini), `push.register|unregister`, `preferences.get|set`, `checks.list|create|update|delete`.
+- **İstekler:** `overview.get`, `hosts.list|get`, `resources.list|get`, `metrics.query`, `metrics.latest`, `availability.get`, `integrations.list`, `events.list`, `incidents.list|ack`, `devices.revoke` (cihaz yalnız kendi kimliğini), `push.status`, `push.register|unregister`, `preferences.get|set`, `checks.list|create|update|delete`.
 - **Yayınlar:** `incident.opened|updated|resolved`, `host.status`, `resource.upserted|removed`, `event.created`, `metrics.sample`, `resync.required`.
 - **Yalnız yönetici:** `integrations.create|remove`, `devices.list`, `devices.revoke` (başka cihaz), `agents.list|remove`, `pairing.create|cancel`, `channels.list|set|test`, `apikeys.create|list|revoke`, `presence.list`, `presence.changed`.
 - Listeler cursor ile sayfalanır, mesaj boyutu sınırlıdır. Yayınlarda `seq` bulunur; boşlukta istemci listeyi yeniden ister.
