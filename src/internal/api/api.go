@@ -192,17 +192,22 @@ func (a *API) handle(ctx context.Context, who auth.Identity, msgType string, raw
 	case clientmsg.ChecksCreate:
 		return call(raw, func(p clientmsg.Check) (any, error) {
 			p.ID = ""
-			return a.Monitor.SaveCheck(ctx, p)
+			return a.saveCheck(ctx, who, "checks.create", p)
 		})
 	case clientmsg.ChecksUpdate:
 		return call(raw, func(p clientmsg.Check) (any, error) {
 			if p.ID == "" {
 				return nil, store.Invalid("id is required")
 			}
-			return a.Monitor.SaveCheck(ctx, p)
+			return a.saveCheck(ctx, who, "checks.update", p)
 		})
 	case clientmsg.ChecksDelete:
-		return call(raw, func(p clientmsg.IDRequest) (any, error) { return nil, a.Monitor.DeleteCheck(ctx, p.ID) })
+		return call(raw, func(p clientmsg.IDRequest) (any, error) {
+			if err := a.Monitor.DeleteCheck(ctx, p.ID); err != nil {
+				return nil, err
+			}
+			return nil, store.Audit(ctx, a.DB, who.ID, "checks.delete", p.ID)
+		})
 	case clientmsg.AgentsList:
 		agents, err := a.Registry.Agents(ctx)
 		online := a.Hub.IDs()
@@ -245,6 +250,14 @@ func (a *API) handle(ctx context.Context, who auth.Identity, msgType string, raw
 	default:
 		return nil, errUnsupported
 	}
+}
+
+func (a *API) saveCheck(ctx context.Context, who auth.Identity, action string, p clientmsg.Check) (any, error) {
+	saved, err := a.Monitor.SaveCheck(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	return saved, store.Audit(ctx, a.DB, who.ID, action, saved.ID)
 }
 
 func (a *API) overview(ctx context.Context) (clientmsg.Overview, error) {

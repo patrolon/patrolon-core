@@ -86,3 +86,18 @@ func TestRelayURL(t *testing.T) {
 		}
 	}
 }
+
+func TestChecksBlockPrivate(t *testing.T) {
+	load := func(value string) (Config, error) {
+		env := map[string]string{"PATROLON_DATABASE_URL": "postgres://x", "PATROLON_CHECKS_BLOCK_PRIVATE": value}
+		return Load(func(k string) string { return env[k] })
+	}
+	for value, want := range map[string]bool{"": false, "false": false, "true": true} {
+		if cfg, err := load(value); err != nil || cfg.ChecksBlockPrivate != want {
+			t.Errorf("%q = %v, %v", value, cfg.ChecksBlockPrivate, err)
+		}
+	}
+	if _, err := load("yes please"); err == nil {
+		t.Error("an invalid value was accepted")
+	}
+}

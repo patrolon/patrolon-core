@@ -37,6 +37,8 @@ type Config struct {
 	HistoryDays    int
 	// RelayURL is the Native Push relay; empty keeps the built in one.
 	RelayURL string
+	// ChecksBlockPrivate refuses HTTP and TCP checks of private addresses.
+	ChecksBlockPrivate bool
 }
 
 // DefaultKeyFile holds the master key that encrypts stored secrets.
@@ -112,6 +114,10 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg.AdminRecovery = recovery
 	if placeholder(cfg.AdminToken) {
 		errs = append(errs, errors.New("PATROLON_ADMIN_TOKEN is an example value, generate one with: openssl rand -hex 32"))
+	}
+	cfg.ChecksBlockPrivate, err = strconv.ParseBool(get("PATROLON_CHECKS_BLOCK_PRIVATE", "false"))
+	if err != nil {
+		errs = append(errs, errors.New("PATROLON_CHECKS_BLOCK_PRIVATE must be true or false"))
 	}
 	cfg.RelayURL = get("PATROLON_RELAY_URL", "")
 	if cfg.RelayURL != "" && !notify.ValidURL(cfg.RelayURL) {

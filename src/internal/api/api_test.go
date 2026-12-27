@@ -171,3 +171,40 @@ func TestLatestMetrics(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckChangesAreAudited(t *testing.T) {
+	a := setup(t)
+	admin := auth.Identity{Kind: auth.KindAdmin, ID: "admin"}
+	check := clientmsg.Check{Name: "c", Type: monitor.CheckTCP, Target: "example.com:80"}
+	created, err := request(t, a, admin, clientmsg.ChecksCreate, check)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, ok := created.(clientmsg.Check)
+	if !ok {
+		t.Fatalf("created = %T", created)
+	}
+	if _, err := request(t, a, admin, clientmsg.ChecksUpdate, saved); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := request(t, a, admin, clientmsg.ChecksDelete, clientmsg.IDRequest{ID: saved.ID}); err != nil {
+		t.Fatal(err)
+	}
+	// A refused change leaves no entry.
+	check.Target = "169.254.169.254:80"
+	if _, err := request(t, a, admin, clientmsg.ChecksCreate, check); !errors.Is(err, store.ErrInvalid) {
+		t.Errorf("blocked target = %v", err)
+	}
+	var actions string
+	if err := a.DB.QueryRow(t.Context(), `SELECT coalesce(string_agg(action, ',' ORDER BY action), '') FROM audit_log
+		WHERE actor = $1 AND target = $2`, admin.ID, saved.ID).Scan(&actions); err != nil {
+		t.Fatal(err)
+	}
+	if actions != "checks.create,checks.delete,checks.update" {
+		t.Errorf("audit = %q", actions)
+	}
+	var total int
+	if err := a.DB.QueryRow(t.Context(), `SELECT count(*) FROM audit_log`).Scan(&total); err != nil || total != 3 {
+		t.Errorf("entries = %d, %v", total, err)
+	}
+}

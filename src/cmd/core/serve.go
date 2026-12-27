@@ -76,7 +76,8 @@ func serve(ctx context.Context, args []string) error {
 	registry := &auth.Registry{DB: pool, Box: box, PublicURLs: cfg.PublicURLs}
 	engine := &monitor.Service{
 		DB: pool, Pub: hub, Log: log, OfflineAfter: offlineAfter,
-		History: time.Duration(cfg.HistoryDays) * 24 * time.Hour,
+		History:             time.Duration(cfg.HistoryDays) * 24 * time.Hour,
+		BlockPrivateTargets: cfg.ChecksBlockPrivate,
 		Thresholds: monitor.Thresholds{
 			CPU: cfg.CPUPercent, Memory: cfg.MemoryPercent, Disk: cfg.DiskPercent,
 			Pool: cfg.PoolPercent, DriveTemperature: cfg.DriveCelsius,

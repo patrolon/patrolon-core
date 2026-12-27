@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -271,28 +272,97 @@ func TestChecksAreBounded(t *testing.T) {
 		"http://169.254.169.254/latest", "http://[fe80::1]/", "http://[::ffff:169.254.169.254]/", "http://0.0.0.0/",
 	} {
 		c := clientmsg.Check{Name: "c", Type: CheckHTTP, Target: target}
-		if err := validCheck(&c); !errors.Is(err, store.ErrInvalid) {
+		if err := validCheck(&c, false); !errors.Is(err, store.ErrInvalid) {
 			t.Errorf("%s = %v", target, err)
 		}
 	}
 	c := clientmsg.Check{Name: "c", Type: CheckTCP, Target: "169.254.169.254:80"}
-	if err := validCheck(&c); !errors.Is(err, store.ErrInvalid) {
+	if err := validCheck(&c, false); !errors.Is(err, store.ErrInvalid) {
 		t.Errorf("tcp = %v", err)
 	}
 
 	// The dialer judges what a redirect or a name leads to.
 	redirect := httptest.NewServer(http.RedirectHandler("http://169.254.169.254/latest", http.StatusFound))
 	defer redirect.Close()
-	if err := probe(t.Context(), clientmsg.Check{Type: CheckHTTP, Target: redirect.URL, TimeoutSeconds: 2}); err == nil {
+	if err := probe(t.Context(), clientmsg.Check{Type: CheckHTTP, Target: redirect.URL, TimeoutSeconds: 2}, false); err == nil {
 		t.Error("redirect to the metadata service succeeded")
 	}
-	if _, err := checkDialer.DialContext(t.Context(), "tcp", "169.254.169.254:80"); !errors.Is(err, errBlockedTarget) {
+	if _, err := checkDialer(false).DialContext(t.Context(), "tcp", "169.254.169.254:80"); !errors.Is(err, errBlockedTarget) {
 		t.Errorf("dial = %v", err)
 	}
 	ok := httptest.NewServer(http.NotFoundHandler())
 	defer ok.Close()
-	if err := probe(t.Context(), clientmsg.Check{Type: CheckHTTP, Target: ok.URL, TimeoutSeconds: 2, ExpectedStatus: 404}); err != nil {
+	if err := probe(t.Context(), clientmsg.Check{Type: CheckHTTP, Target: ok.URL, TimeoutSeconds: 2, ExpectedStatus: 404}, false); err != nil {
 		t.Errorf("loopback stays allowed: %v", err)
+	}
+}
+
+func TestCheckTargetGuard(t *testing.T) {
+	// refused always, refused only in strict mode, never refused
+	always := []string{
+		"169.254.169.254", "168.63.129.16", "192.0.0.192", "100.100.100.200", "0.0.0.0", "::", "fd00:ec2::254",
+		"::ffff:168.63.129.16", "::169.254.169.254", "::192.0.0.192",
+		"2002:a9fe:a9fe::1", "2002:a83f:8110::", "64:ff9b::a9fe:a9fe", "64:ff9b::a83f:8110",
+		"64:ff9b:1::a9fe:a9fe",           // /96
+		"64:ff9b:1:a9fe:a9:fe00::",       // /48
+		"64:ff9b:1:a9:fe:a9fe::",         // /56
+		"64:ff9b:1:0:a9:fea9:fe00:0",     // /64
+		"64:ff9b:1:a9fe:a9:fe00:808:808", // /48 with a set suffix
+		"fe80::1%en0",
+	}
+	strict := []string{
+		"127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.10", "100.64.0.1",
+		"::1", "fc00::1", "fd12:3456::1", "::ffff:127.0.0.1", "::ffff:192.168.1.10", "::10.0.0.1",
+		"2002:c0a8:10a::1", "64:ff9b::7f00:1", "64:ff9b:1::c0a8:10a",
+	}
+	never := []string{
+		"8.8.8.8", "172.32.0.1", "100.128.0.1", "2001:4860:4860::8888", "2002:808:808::1",
+		"64:ff9b::808:808", "64:ff9b:1::808:808",
+	}
+	for _, c := range []struct {
+		hosts           []string
+		open, onlyLocal bool
+	}{{always, true, true}, {strict, false, true}, {never, false, false}} {
+		for _, host := range c.hosts {
+			if got := blocked(host, false); got != c.open {
+				t.Errorf("%s refused = %v by default", host, got)
+			}
+			if got := blocked(host, true); got != c.onlyLocal {
+				t.Errorf("%s refused = %v in strict mode", host, got)
+			}
+		}
+	}
+
+	for _, blockPrivate := range []bool{false, true} {
+		if blocked("nas.local", blockPrivate) {
+			t.Error("a name is judged when dialing")
+		}
+		control := checkDialer(blockPrivate).ControlContext
+		if err := control(t.Context(), "tcp", "nas.local:80", nil); !errors.Is(err, errBlockedTarget) {
+			t.Errorf("unparsed address at dial = %v", err)
+		}
+	}
+
+	// Strict mode refuses literals when saving and names when dialing.
+	c := clientmsg.Check{Name: "c", Type: CheckTCP, Target: "192.168.1.10:80"}
+	if err := validCheck(&c, true); !errors.Is(err, store.ErrInvalid) {
+		t.Errorf("private literal in strict mode = %v", err)
+	}
+	ok := httptest.NewServer(http.NotFoundHandler())
+	defer ok.Close()
+	_, port, err := net.SplitHostPort(ok.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c = clientmsg.Check{Type: CheckTCP, Target: net.JoinHostPort("localhost", port), TimeoutSeconds: 2}
+	if err := validCheck(&clientmsg.Check{Name: "c", Type: CheckTCP, Target: c.Target}, true); err != nil {
+		t.Errorf("name when saving = %v", err)
+	}
+	if err := probe(t.Context(), c, false); err != nil {
+		t.Errorf("localhost by default = %v", err)
+	}
+	if err := probe(t.Context(), c, true); err == nil {
+		t.Error("localhost reached in strict mode")
 	}
 }
 

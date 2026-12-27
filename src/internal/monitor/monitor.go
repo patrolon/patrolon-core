@@ -45,6 +45,9 @@ type Service struct {
 	OfflineAfter time.Duration
 	// History is how long resolved incidents and events are kept; 0 keeps all.
 	History time.Duration
+	// BlockPrivateTargets also refuses HTTP and TCP checks of loopback and
+	// private addresses.
+	BlockPrivateTargets bool
 
 	mu           sync.Mutex
 	availability map[clientmsg.AvailabilityRequest]cachedAvailability

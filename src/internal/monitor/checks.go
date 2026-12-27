@@ -44,33 +44,89 @@ var blockedTargets = []netip.Prefix{
 	netip.MustParsePrefix("169.254.0.0/16"),
 	netip.MustParsePrefix("224.0.0.0/4"),
 	netip.MustParsePrefix("100.100.100.200/32"),
+	netip.MustParsePrefix("168.63.129.16/32"), // Azure WireServer
+	netip.MustParsePrefix("192.0.0.192/32"),   // Oracle Cloud metadata
 	netip.MustParsePrefix("::/128"),
 	netip.MustParsePrefix("fe80::/10"),
 	netip.MustParsePrefix("ff00::/8"),
 	netip.MustParsePrefix("fd00:ec2::254/128"),
-	netip.MustParsePrefix("64:ff9b::a9fe:0/112"), // NAT64 of 169.254.0.0/16
 }
+
+// Addresses refused only in strict mode: this machine and private networks.
+var privateTargets = []netip.Prefix{
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("::1/128"),
+	netip.MustParsePrefix("fc00::/7"),
+}
+
+// IPv6 ranges that carry an IPv4 address, which is judged like the address
+// itself.
+var (
+	sixToFour      = netip.MustParsePrefix("2002::/16")
+	ipv4Compatible = netip.MustParsePrefix("::/96")
+	nat64          = netip.MustParsePrefix("64:ff9b::/96")
+	localNAT64     = netip.MustParsePrefix("64:ff9b:1::/48")
+)
 
 var errBlockedTarget = errors.New("target address is not allowed")
 
-func blocked(host string) bool {
+// embedded returns the IPv4 addresses that an IPv6 address may stand for.
+func embedded(addr netip.Addr) []netip.Addr {
+	b := addr.As16()
+	v4 := func(i, j, k, l int) netip.Addr { return netip.AddrFrom4([4]byte{b[i], b[j], b[k], b[l]}) }
+	switch {
+	case sixToFour.Contains(addr):
+		return []netip.Addr{v4(2, 3, 4, 5)}
+	case nat64.Contains(addr), ipv4Compatible.Contains(addr) && addr != netip.IPv6Loopback():
+		return []netip.Addr{v4(12, 13, 14, 15)}
+	case localNAT64.Contains(addr):
+		if [6]byte(b[6:12]) == [6]byte{} {
+			return []netip.Addr{v4(12, 13, 14, 15)}
+		}
+		// The translator's prefix length is unknown, so every place RFC 6052
+		// allows for /48 to /96 is read. A leading zero is not an address.
+		return slices.DeleteFunc(
+			[]netip.Addr{v4(6, 7, 9, 10), v4(7, 9, 10, 11), v4(9, 10, 11, 12), v4(12, 13, 14, 15)},
+			func(a netip.Addr) bool { return a.As4()[0] == 0 })
+	}
+	return nil
+}
+
+func refused(addr netip.Addr, blockPrivate bool) bool {
+	addr = addr.Unmap().WithZone("")
+	contains := func(p netip.Prefix) bool { return p.Contains(addr) }
+	if slices.ContainsFunc(blockedTargets, contains) || blockPrivate && slices.ContainsFunc(privateTargets, contains) {
+		return true
+	}
+	return slices.ContainsFunc(embedded(addr), func(a netip.Addr) bool { return refused(a, blockPrivate) })
+}
+
+// blocked judges a target as configured.
+func blocked(host string, blockPrivate bool) bool {
 	addr, err := netip.ParseAddr(host)
 	if err != nil {
 		return false // a name; what it resolves to is judged when dialing
 	}
-	addr = addr.Unmap().WithZone("")
-	return slices.ContainsFunc(blockedTargets, func(p netip.Prefix) bool { return p.Contains(addr) })
+	return refused(addr, blockPrivate)
 }
 
 // checkDialer judges every connection after name resolution, which also covers
 // redirects and names that change their address.
-var checkDialer = &net.Dialer{
-	ControlContext: func(_ context.Context, _, address string, _ syscall.RawConn) error {
-		if host, _, err := net.SplitHostPort(address); err != nil || blocked(host) {
-			return errBlockedTarget
-		}
-		return nil
-	},
+func checkDialer(blockPrivate bool) *net.Dialer {
+	return &net.Dialer{
+		ControlContext: func(_ context.Context, _, address string, _ syscall.RawConn) error {
+			// Here the host must be an address; anything else is refused.
+			ap, err := netip.ParseAddrPort(address)
+			if err != nil || refused(ap.Addr(), blockPrivate) {
+				return errBlockedTarget
+			}
+			return nil
+		},
+	}
 }
 
 type definition struct {
@@ -80,7 +136,7 @@ type definition struct {
 	ExpectedStatus  int    `json:"expectedStatus,omitempty"`
 }
 
-func validCheck(c *clientmsg.Check) error {
+func validCheck(c *clientmsg.Check, blockPrivate bool) error {
 	c.Name, c.Target = strings.TrimSpace(c.Name), strings.TrimSpace(c.Target)
 	if c.IntervalSeconds == 0 {
 		c.IntervalSeconds = 60
@@ -106,7 +162,7 @@ func validCheck(c *clientmsg.Check) error {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
 			return store.Invalid("target must be an http(s) url without credentials")
 		}
-		if blocked(u.Hostname()) {
+		if blocked(u.Hostname(), blockPrivate) {
 			return store.Invalid("%s", errBlockedTarget)
 		}
 	case CheckTCP:
@@ -115,7 +171,7 @@ func validCheck(c *clientmsg.Check) error {
 		if err != nil || perr != nil || host == "" || n < 1 || n > 65535 {
 			return store.Invalid("target must be host:port")
 		}
-		if blocked(host) {
+		if blocked(host, blockPrivate) {
 			return store.Invalid("%s", errBlockedTarget)
 		}
 	default:
@@ -148,7 +204,7 @@ func (s *Service) Checks(ctx context.Context) ([]clientmsg.Check, error) {
 // SaveCheck creates a check when ID is empty and updates it otherwise. Each
 // check has a resource whose external id is the check id.
 func (s *Service) SaveCheck(ctx context.Context, c clientmsg.Check) (clientmsg.Check, error) {
-	if err := validCheck(&c); err != nil {
+	if err := validCheck(&c, s.BlockPrivateTargets); err != nil {
 		return c, err
 	}
 	if c.ID != "" {
@@ -221,30 +277,28 @@ func (s *Service) DeleteCheck(ctx context.Context, id string) error {
 	})
 }
 
-var checkClient = &http.Client{
-	// Every run opens a new connection so that it tests reachability. No proxy:
-	// it would connect to addresses that the dialer cannot see.
-	Transport: &http.Transport{
-		DisableKeepAlives: true, DialContext: checkDialer.DialContext, MaxResponseHeaderBytes: 64 << 10,
-	},
-}
-
 // probe returns nil when the target answers as expected.
-func probe(ctx context.Context, c clientmsg.Check) error {
+func probe(ctx context.Context, c clientmsg.Check, blockPrivate bool) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(c.TimeoutSeconds)*time.Second)
 	defer cancel()
+	dialer := checkDialer(blockPrivate)
 	if c.Type == CheckTCP {
-		conn, err := checkDialer.DialContext(ctx, "tcp", c.Target)
+		conn, err := dialer.DialContext(ctx, "tcp", c.Target)
 		if err != nil {
 			return errors.New("connection failed")
 		}
 		return conn.Close()
 	}
+	// Every run opens a new connection so that it tests reachability. No proxy:
+	// it would connect to addresses that the dialer cannot see.
+	client := &http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true, DialContext: dialer.DialContext, MaxResponseHeaderBytes: 64 << 10,
+	}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Target, nil)
 	if err != nil {
 		return errors.New("invalid url")
 	}
-	res, err := checkClient.Do(req) //nolint:gosec // probing configured targets is the feature
+	res, err := client.Do(req) //nolint:gosec // probing configured targets is the feature
 	if err != nil {
 		return errors.New("request failed")
 	}
@@ -263,7 +317,7 @@ func probe(ctx context.Context, c clientmsg.Check) error {
 // runCheck probes once and records the result.
 func (s *Service) runCheck(ctx context.Context, c clientmsg.Check) error {
 	start := time.Now()
-	probeErr := probe(ctx, c)
+	probeErr := probe(ctx, c, s.BlockPrivateTargets)
 	latency := time.Since(start)
 	if ctx.Err() != nil {
 		return nil // shutting down, not a failure of the target
