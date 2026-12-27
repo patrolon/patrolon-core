@@ -21,10 +21,9 @@
 <p>
   <b>🧠 Core</b> ·
   <a href="https://github.com/patrolon/patrolon-admin">🖥️ Admin</a> ·
-  <a href="https://github.com/patrolon/patrolon-mobile">📱 Mobile</a> ·
   <a href="https://github.com/patrolon/patrolon-agent-linux">🐧 Agent</a> ·
   <a href="https://github.com/patrolon/patrolon-dockerproxy">🚧 Docker proxy</a> ·
-  <a href="https://github.com/patrolon/patrolon-protocol">📜 Protocol</a> ·
+  <a href="https://github.com/patrolon/patrolon-protocol">📜 Protocol</a>
 </p>
 
 </div>
@@ -91,8 +90,8 @@ The full picture, limits included, is on the **[security page](https://patrolon.
 Image: `ghcr.io/patrolon/patrolon-core`. Release images carry an SBOM and build provenance and are signed with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) (keyless).
 
 ```sh
-cosign verify ghcr.io/patrolon/patrolon-core:0.0.1 \
-  --certificate-identity https://github.com/patrolon/patrolon-core/.github/workflows/ci.yml@refs/tags/v0.0.1 \
+cosign verify ghcr.io/patrolon/patrolon-core:0.0.2 \
+  --certificate-identity https://github.com/patrolon/patrolon-core/.github/workflows/ci.yml@refs/tags/v0.0.2 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 

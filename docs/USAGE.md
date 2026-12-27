@@ -1,11 +1,5 @@
 # Usage
 
-Core is installed from published images; nothing has to be cloned. The examples
-use `ghcr.io/patrolon/...:latest`. CI publishes the images when a repository is
-tagged, so `latest` exists only after the first `v0.0.1` tag; until then, see
-[Build from the sources](#build-from-the-sources). While the registry is private,
-run `docker login ghcr.io` first.
-
 ## Docker Compose
 
 Save the example as `compose.yaml` in an empty folder.
@@ -35,6 +29,7 @@ services:
       PATROLON_POOL_THRESHOLD: ${PATROLON_POOL_THRESHOLD:-80}
       PATROLON_DRIVE_TEMPERATURE_THRESHOLD: ${PATROLON_DRIVE_TEMPERATURE_THRESHOLD:-55}
       PATROLON_HISTORY_DAYS: ${PATROLON_HISTORY_DAYS:-90}
+      PATROLON_CHECKS_BLOCK_PRIVATE: ${PATROLON_CHECKS_BLOCK_PRIVATE:-false}
       # Native Push address; relay.patrolon.dev is not live yet (TODO).
       PATROLON_RELAY_URL: ${PATROLON_RELAY_URL:-}
       # Only the admin page's proxy may name the client address.
@@ -182,6 +177,13 @@ docker compose exec core /patrolon-core pair
 
 `pair` prints a single use code (5 minutes). With `PATROLON_PUBLIC_URLS` set it
 also prints the QR code the app scans.
+
+HTTP and TCP checks can be created by every paired phone, not only by the
+administrator, and by default they reach this machine and private networks, as
+LAN monitoring needs. Link local and cloud metadata addresses are always
+refused. `PATROLON_CHECKS_BLOCK_PRIVATE=true` in `.env` also refuses loopback,
+private (RFC 1918, `fc00::/7`) and `100.64.0.0/10` addresses, which stops LAN
+checks, including existing ones.
 
 ## Admin page and agent
 

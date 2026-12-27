@@ -59,7 +59,7 @@ patrolon/
 | Konu | Değer |
 |---|---|
 | GitHub organizasyonu | `github.com/patrolon` (depolar MVP'ye kadar private) |
-| Lisans | AGPL-3.0-or-later + App Store için §7 ek izni; `patrolon-protocol` Apache-2.0 |
+| Lisans | AGPL-3.0-or-later + App Store için §7 ek izni; `patrolon-protocol` Apache-2.0; `patrolon-mobile` ve `patrolon-relay` kapalı kaynak |
 | Go modül yolları | `github.com/patrolon/patrolon-{core,agent-linux,dockerproxy,protocol}` |
 | Domain | `patrolon.dev` (Cloudflare) |
 | Landing | `patrolon.dev`; `patrolon-docs` içinde (ana sayfa; kılavuz `/docs/`) |
