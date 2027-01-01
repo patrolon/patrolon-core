@@ -104,7 +104,7 @@ func (c *Client) certificate(ctx context.Context, name string) (*Certificate, er
 		return nil, errors.New("port 443 is not reachable")
 	}
 	defer func() { _ = conn.Close() }()
-	secure := tls.Client(conn, &tls.Config{ServerName: name, InsecureSkipVerify: true}) //nolint:gosec // only its dates are read
+	secure := tls.Client(conn, &tls.Config{ServerName: name, InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}) //nolint:gosec // only its dates are read
 	if err := secure.HandshakeContext(ctx); err != nil {
 		return nil, errors.New("no certificate on port 443")
 	}
