@@ -194,15 +194,15 @@ func scanCheck(row pgx.CollectableRow) (clientmsg.Check, error) {
 
 // Checks lists the configured checks.
 func (s *Service) Checks(ctx context.Context) ([]clientmsg.Check, error) {
-	rows, err := s.DB.Query(ctx, `SELECT id::text, name, kind, definition, enabled FROM checks ORDER BY created_at LIMIT 1000`)
+	rows, err := s.DB.Query(ctx, `SELECT id::text, name, kind, definition, enabled FROM checks WHERE app_id IS NULL ORDER BY created_at LIMIT 1000`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, scanCheck)
 }
 
-// SaveCheck creates a check when ID is empty and updates it otherwise. Each
-// check has a resource whose external id is the check id.
+// SaveCheck creates a check when ID is empty and updates it otherwise. The
+// health checks of apps are not reachable through it.
 func (s *Service) SaveCheck(ctx context.Context, c clientmsg.Check) (clientmsg.Check, error) {
 	if err := validCheck(&c, s.BlockPrivateTargets); err != nil {
 		return c, err
@@ -213,68 +213,89 @@ func (s *Service) SaveCheck(ctx context.Context, c clientmsg.Check) (clientmsg.C
 		}
 	}
 	err := s.inTx(ctx, func(tx pgx.Tx, out *changes) error {
-		if c.ID == "" {
-			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('checks', 0))`); err != nil {
-				return err
-			}
-			var count int
-			if err := tx.QueryRow(ctx, `SELECT count(*) FROM checks`).Scan(&count); err != nil {
-				return err
-			}
-			if count >= maxChecks {
-				return store.Invalid("at most %d checks", maxChecks)
-			}
-			if err := tx.QueryRow(ctx, `INSERT INTO checks (name, kind, definition, enabled) VALUES ($1, $2, $3, $4)
-				RETURNING id::text`, c.Name, c.Type, definitionOf(c), c.Enabled).Scan(&c.ID); err != nil {
-				return err
-			}
-		} else {
-			tag, err := tx.Exec(ctx, `UPDATE checks SET name = $2, kind = $3, definition = $4, enabled = $5, next_run_at = now()
-				WHERE id = $1`, c.ID, c.Name, c.Type, definitionOf(c), c.Enabled)
-			if err != nil {
-				return err
-			}
-			if tag.RowsAffected() == 0 {
-				return store.ErrNotFound
-			}
-		}
-		r := domain.Resource{
-			Kind: domain.KindCheck, ExternalID: c.ID, Name: c.Name, Status: domain.StatusUnknown,
-			Attributes: map[string]string{"type": c.Type, "target": c.Target},
-		}
-		if _, err := upsertResource(ctx, tx, &r); err != nil {
-			return err
-		}
-		out.add(clientmsg.ResourceUpserted, r)
-		// Changing or pausing a check ends what it reported before.
-		return s.observe(ctx, tx, resourceTarget(fpCheck, "", r.ID), "",
-			incident.Signal{At: time.Now(), Obs: incident.Cancel}, out)
+		return s.writeCheck(ctx, tx, &c, "", out)
 	})
 	return c, err
 }
 
-// DeleteCheck removes a check and its resource.
-func (s *Service) DeleteCheck(ctx context.Context, id string) error {
-	if err := store.ParseID(id); err != nil {
-		return err
-	}
-	return s.inTx(ctx, func(tx pgx.Tx, out *changes) error {
-		tag, err := tx.Exec(ctx, `DELETE FROM checks WHERE id = $1`, id)
+// writeCheck stores a check and its resource, whose external id is the check id.
+// appID is the app whose health check it is, empty for a check of the user.
+func (s *Service) writeCheck(ctx context.Context, tx pgx.Tx, c *clientmsg.Check, appID string, out *changes) error {
+	if c.ID == "" {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('checks', 0))`); err != nil {
+			return err
+		}
+		// Health checks count too: there is one worker for each allowed check.
+		var count int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM checks`).Scan(&count); err != nil {
+			return err
+		}
+		if count >= maxChecks {
+			return store.Invalid("at most %d checks, including the health checks of apps", maxChecks)
+		}
+		if err := tx.QueryRow(ctx, `INSERT INTO checks (name, kind, definition, enabled, app_id)
+			VALUES ($1, $2, $3, $4, nullif($5, '')::uuid) RETURNING id::text`,
+			c.Name, c.Type, definitionOf(*c), c.Enabled, appID).Scan(&c.ID); err != nil {
+			return err
+		}
+	} else {
+		tag, err := tx.Exec(ctx, `UPDATE checks SET name = $2, kind = $3, definition = $4, enabled = $5, next_run_at = now()
+			WHERE id = $1 AND app_id IS NOT DISTINCT FROM nullif($6, '')::uuid`,
+			c.ID, c.Name, c.Type, definitionOf(*c), c.Enabled, appID)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() == 0 {
 			return store.ErrNotFound
 		}
-		var resourceID string
-		if err := tx.QueryRow(ctx, `UPDATE resources SET removed_at = now()
-			WHERE host_id IS NULL AND kind = 'check' AND external_id = $1 RETURNING id::text`, id).Scan(&resourceID); err != nil {
+	}
+	r := domain.Resource{
+		Kind: domain.KindCheck, ExternalID: c.ID, Name: c.Name, Status: domain.StatusUnknown,
+		Attributes: map[string]string{"type": c.Type, "target": c.Target},
+	}
+	if _, err := upsertResource(ctx, tx, &r); err != nil {
+		return err
+	}
+	out.add(clientmsg.ResourceUpserted, r)
+	// Changing or pausing a check ends what it reported before.
+	return s.observe(ctx, tx, resourceTarget(fpCheck, "", r.ID), "",
+		incident.Signal{At: time.Now(), Obs: incident.Cancel}, out)
+}
+
+// DeleteCheck removes a check of the user and its resource.
+func (s *Service) DeleteCheck(ctx context.Context, id string) error {
+	if err := store.ParseID(id); err != nil {
+		return err
+	}
+	return s.inTx(ctx, func(tx pgx.Tx, out *changes) error {
+		var managed bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM checks WHERE id = $1 AND app_id IS NOT NULL)`, id).
+			Scan(&managed); err != nil {
 			return err
 		}
-		out.add(clientmsg.ResourceRemoved, clientmsg.IDRequest{ID: resourceID})
-		return s.observe(ctx, tx, resourceTarget(fpCheck, "", resourceID), "",
-			incident.Signal{At: time.Now(), Obs: incident.Cancel}, out)
+		if managed {
+			return store.ErrNotFound
+		}
+		return s.removeCheck(ctx, tx, id, out)
 	})
+}
+
+func (s *Service) removeCheck(ctx context.Context, tx pgx.Tx, id string, out *changes) error {
+	tag, err := tx.Exec(ctx, `DELETE FROM checks WHERE id = $1`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return store.ErrNotFound
+	}
+	var resourceID string
+	if err := tx.QueryRow(ctx, `UPDATE resources SET removed_at = now()
+		WHERE host_id IS NULL AND kind = 'check' AND external_id = $1 RETURNING id::text`, id).Scan(&resourceID); err != nil {
+		return err
+	}
+	out.add(clientmsg.ResourceRemoved, clientmsg.IDRequest{ID: resourceID})
+	return s.observe(ctx, tx, resourceTarget(fpCheck, "", resourceID), "",
+		incident.Signal{At: time.Now(), Obs: incident.Cancel}, out)
 }
 
 // probe returns nil when the target answers as expected.
