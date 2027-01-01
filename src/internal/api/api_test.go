@@ -91,6 +91,19 @@ func TestDeviceAccess(t *testing.T) {
 			t.Errorf("%s by a device = %v", msgType, err)
 		}
 	}
+	if _, err := request(t, a, me, clientmsg.DomainsList, nil); err != nil {
+		t.Errorf("domains.list by a device = %v", err)
+	}
+	for _, msgType := range []string{clientmsg.DomainsHistory, clientmsg.DomainsRefresh} {
+		if _, err := request(t, a, me, msgType, clientmsg.IDRequest{ID: other.ID}); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("%s by a device = %v", msgType, err)
+		}
+	}
+	for _, msgType := range []string{clientmsg.DomainsSave, clientmsg.DomainsRemove, clientmsg.DomainsSuggestions} {
+		if _, err := request(t, a, me, msgType, nil); !errors.Is(err, errForbidden) {
+			t.Errorf("%s by a device = %v", msgType, err)
+		}
+	}
 	if _, err := request(t, a, me, clientmsg.IntegrationsList, nil); err != nil {
 		t.Errorf("integrations.list by a device = %v", err)
 	}

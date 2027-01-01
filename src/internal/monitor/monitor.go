@@ -48,6 +48,8 @@ type Service struct {
 	// BlockPrivateTargets also refuses HTTP and TCP checks of loopback and
 	// private addresses.
 	BlockPrivateTargets bool
+	// DomainLookup checks the watched domains; nil checks none.
+	DomainLookup DomainLookup
 
 	mu           sync.Mutex
 	availability map[clientmsg.AvailabilityRequest]cachedAvailability
@@ -138,6 +140,12 @@ var rules = map[string]incident.Rule{
 	fpSpeedFailed: incident.OfflineRule,
 	fpSpeedSlow:   incident.OfflineRule,
 	fpSpeedStale:  incident.OfflineRule,
+	// Dates are judged when they are read.
+	fpDomainExpiry:    incident.OfflineRule,
+	fpDomainCert:      incident.OfflineRule,
+	fpDomainNS:        domainChangeRule,
+	fpDomainMX:        domainChangeRule,
+	fpDomainRegistrar: domainChangeRule,
 }
 
 // target is what a fingerprint points at.
@@ -278,6 +286,9 @@ func lookup(ctx context.Context, tx pgx.Tx, fingerprint string) (t target, offli
 			FROM resources r LEFT JOIN hosts h ON h.id = r.host_id WHERE r.id = $1 AND r.removed_at IS NULL`, id).Scan(&hostID, &status)
 		t = resourceTarget(prefix, hostID, id)
 		offline = status == string(domain.StatusDown)
+	case fpDomainExpiry, fpDomainCert, fpDomainNS, fpDomainMX, fpDomainRegistrar:
+		err = tx.QueryRow(ctx, `SELECT name FROM domains WHERE id = $1`, id).Scan(new(string))
+		t = domainTarget(prefix, id)
 	default:
 		err = tx.QueryRow(ctx, `SELECT status FROM hosts WHERE id = $1`, id).Scan(&status)
 		t = hostTarget(prefix, id)

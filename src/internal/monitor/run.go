@@ -32,6 +32,7 @@ func (s *Service) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	wg.Go(func() { s.runChecks(ctx) })
 	wg.Go(func() { s.runIntegrations(ctx) })
+	wg.Go(func() { s.runDomains(ctx) })
 	wg.Go(func() {
 		every(ctx, 2*time.Second, func() {
 			report("rules", s.Tick(ctx, time.Now()))
