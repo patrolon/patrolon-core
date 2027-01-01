@@ -78,6 +78,7 @@ func serve(ctx context.Context, args []string) error {
 		DB: pool, Pub: hub, Log: log, OfflineAfter: offlineAfter,
 		History:             time.Duration(cfg.HistoryDays) * 24 * time.Hour,
 		BlockPrivateTargets: cfg.ChecksBlockPrivate,
+		DomainLookup:        monitor.NewDomainLookup(),
 		Thresholds: monitor.Thresholds{
 			CPU: cfg.CPUPercent, Memory: cfg.MemoryPercent, Disk: cfg.DiskPercent,
 			Pool: cfg.PoolPercent, DriveTemperature: cfg.DriveCelsius,

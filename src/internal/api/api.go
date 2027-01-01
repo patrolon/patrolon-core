@@ -50,6 +50,7 @@ var adminOnly = []string{
 	clientmsg.PresenceList, clientmsg.DevicesList, clientmsg.AgentsList, clientmsg.AgentsRemove,
 	clientmsg.IntegrationsCreate, clientmsg.IntegrationsRemove,
 	clientmsg.AppsSave, clientmsg.AppsRemove, clientmsg.AppsSuggestions,
+	clientmsg.DomainsSave, clientmsg.DomainsRemove, clientmsg.DomainsSuggestions,
 }
 
 var (
@@ -162,6 +163,34 @@ func (a *API) handle(ctx context.Context, who auth.Identity, msgType string, raw
 				return nil, err
 			}
 			return nil, store.Audit(ctx, a.DB, who.ID, "apps.remove", p.ID)
+		})
+	case clientmsg.DomainsList:
+		items, err := a.Monitor.Domains(ctx)
+		return list(items, ""), err
+	case clientmsg.DomainsHistory:
+		return call(raw, func(p clientmsg.IDRequest) (any, error) {
+			items, err := a.Monitor.DomainHistory(ctx, p.ID)
+			return list(items, ""), err
+		})
+	case clientmsg.DomainsRefresh:
+		return call(raw, func(p clientmsg.IDRequest) (any, error) { return a.Monitor.RefreshDomain(ctx, p.ID) })
+	case clientmsg.DomainsSuggestions:
+		items, err := a.Monitor.DomainSuggestions(ctx)
+		return list(items, ""), err
+	case clientmsg.DomainsSave:
+		return call(raw, func(p clientmsg.DomainRequest) (any, error) {
+			saved, err := a.Monitor.SaveDomain(ctx, p)
+			if err != nil {
+				return nil, err
+			}
+			return saved, store.Audit(ctx, a.DB, who.ID, "domains.save", saved.ID)
+		})
+	case clientmsg.DomainsRemove:
+		return call(raw, func(p clientmsg.IDRequest) (any, error) {
+			if err := a.Monitor.RemoveDomain(ctx, p.ID); err != nil {
+				return nil, err
+			}
+			return nil, store.Audit(ctx, a.DB, who.ID, "domains.remove", p.ID)
 		})
 	case clientmsg.EventsList:
 		return call(raw, func(p clientmsg.PageRequest) (any, error) {

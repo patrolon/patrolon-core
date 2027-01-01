@@ -370,3 +370,15 @@ Her worker yalnız kendi deposuna yazar ve commit atmaz. Her faz sonunda reviewe
 - `speedtest` kaynağı özet kaynak sayımlarına girmez.
 - Metrikler testin kendi zamanıyla gelir. Yalnız bu kaynak için 24 saatten eski örnekler (30 güne kadar) ham tabloya değil doğrudan rollup'lara yazılır (7 günden eskiler yalnız 15 dakikalık). Agent envanteri metriklerden önce yollamalıdır.
 - Geçmiş `metrics.query` ile kaynak id'si üzerinden alınır.
+
+## 23. Alan adı takibi
+
+- En çok 100 alan adı (`domains`), her alan adının her alanı (`a`, `ns` vb.) için son 200 değişiklik (`domain_changes`). Ad punycode saklanır; IP, port, yol ve genel son eki olmayan adlar reddedilir.
+- `domains.list`, `history`, `refresh` cihaz ve yönetici; `save`, `remove`, `suggestions` yalnız yönetici. `refresh` alan adı başına 10 dakikada birdir; erken istek mevcut kaydı döndürür. Her değişiklik `domains.changed` yayınlar.
+- Kontrol eklemede hemen, sonra 12 saatte bir; en çok 4 eşzamanlı.
+- Bitiş tarihi ve registrar: RDAP (IANA bootstrap, 24 saat bellekte), tarih alınamazsa WHOIS. Tarih yayımlamayan kayıtlar (ör. `.de`) için elle `expiresOn`; yayımlanan tarih elle girileni geçersiz kılar. Sertifika `ad:443` TLS el sıkışmasından okunur, süresi geçmiş olsa da. NS ve MX kayıtlı alanın, A ve AAAA adın kendisinindir.
+- Okunamayan veri eski değerini korur ve değişiklik sayılmaz. Registrar ve bitiş tarihi yalnız aynı kaynağın önceki yanıtıyla karşılaştırılır (tarih gün bazında). RDAP tarihi, RDAP 7 gün boyunca yanıt vermedikçe WHOIS tarihiyle değişmez. Kayıt edilemeyen kontrol 5 dakika sonra yinelenir.
+- Incident: kayıt bitimine 30 gün warning, 7 gün veya geçmiş critical; sertifika 14 ve 3 gün. NS, MX veya registrar değişikliği warning; 24 saat sonra kendiliğinden kapanır. A/AAAA ve sertifika sağlayıcı değişikliği yalnız geçmişe yazılır.
+- Öneriler: Traefik route ve uygulama URL'lerindeki kayıtlı alan adlarından izlenmeyenler.
+- Güvenlik: 443, RDAP ve WHOIS bağlantıları çözülen adres özel, loopback, link-local veya CGNAT ise bağlantı anında reddedilir; ayardan bağımsızdır. Proxy kullanılmaz, yalnız https yönlendirmesi izlenir, yanıt boyutu ve süresi sınırlıdır, dış metinler temizlenip kısaltılır.
+- Core bu özellik için dışarıya `data.iana.org`, `whois.iana.org`, kayıt sunucuları (443, 43), izlenen adlar (443) ve DNS erişimi ister.
