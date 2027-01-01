@@ -362,6 +362,7 @@ Her worker yalnız kendi deposuna yazar ve commit atmaz. Her faz sonunda reviewe
 
 - Traefik agent `route`, `service`, `certificate` ve `system` kaynakları yollar. Durumu Core türetir: servis `serversUp=0` down (critical), kısmi degraded (warning); router hatası warning; sertifika bitimine <14 gün warning, <3 gün veya geçmiş critical. Kaynak başına tek incident.
 - `apps` kataloğu: `apps.list` cihaz ve yönetici; `save`, `remove`, `suggestions` yalnız yönetici. Core `url`'e istek atmaz. Durum ve uptime yalnız bağlı route (servisiyle birlikte en kötüsü), check veya container'dan gelir.
+- `healthUrl` doluysa Core o adres için uygulamaya ait bir HTTP check tutar (`checks.app_id`, migration 0009); durum, `statusSince` ve uptime ondan gelir, `resourceId` yalnız container sürümü için okunur. Check `checks.list`'te görünmez, `update`/`delete` ile değiştirilemez, 200 check sınırına dahildir; adres boşalınca veya uygulama silinince kaldırılır. 60 sn aralık, 10 sn zaman aşımı, yönlendirmeden sonra <400 sağlıklı; SSRF kuralları diğer check'lerle aynı.
 - Tüm ikonlar toplam en fazla 4 MiB; yönetici WebSocket okuma sınırı 192 KiB.
 
 ## 22. Speedtest Tracker

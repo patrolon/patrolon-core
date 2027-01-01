@@ -20,7 +20,8 @@ import (
 	"github.com/patrolon/patrolon-core/src/internal/store"
 )
 
-// The app catalog. Core only stores the urls and never requests them.
+// The app catalog. Core never requests the url of an app; a health url is
+// requested by a check that belongs to the app.
 
 const (
 	maxAppName        = 100
@@ -93,6 +94,11 @@ func validApp(a *clientmsg.App) error {
 	var err error
 	if a.URL, err = appURL(a.URL); err != nil {
 		return err
+	}
+	if a.HealthURL != "" {
+		if _, err = appURL(a.HealthURL); err != nil {
+			return store.Invalid("healthUrl must be an http(s) url without credentials")
+		}
 	}
 	if a.ResourceID != "" {
 		if err := store.ParseID(a.ResourceID); err != nil {
@@ -230,19 +236,40 @@ func (s *Service) uptime(ctx context.Context, id string, l linked) (*float64, er
 	return value, nil
 }
 
-const appCols = `id::text, name, description, url, icon, coalesce(resource_id::text, ''), version, position`
+const appCols = `id::text, name, description, url, icon, coalesce(resource_id::text, ''), version, position,
+	coalesce((SELECT c.definition->>'target' FROM checks c WHERE c.app_id = apps.id), '')`
 
 func scanApp(r pgx.CollectableRow) (a clientmsg.App, err error) {
-	err = r.Scan(&a.ID, &a.Name, &a.Description, &a.URL, &a.Icon, &a.ResourceID, &a.Version, &a.Position)
+	err = r.Scan(&a.ID, &a.Name, &a.Description, &a.URL, &a.Icon, &a.ResourceID, &a.Version, &a.Position, &a.HealthURL)
 	return a, err
 }
 
-// describe fills what Core derives from the linked resources.
+// describe fills what Core derives: the status from the health check of an app
+// or else from the linked resource, the version from a linked container.
 func (s *Service) describe(ctx context.Context, apps []clientmsg.App) error {
-	var ids []string
+	var ids, checked []string
 	for _, a := range apps {
 		if a.ResourceID != "" {
 			ids = append(ids, a.ResourceID)
+		}
+		if a.HealthURL != "" {
+			checked = append(checked, a.ID)
+		}
+	}
+	health := map[string]string{} // app id to the resource of its check
+	if len(checked) > 0 {
+		rows, err := s.DB.Query(ctx, `SELECT c.app_id::text, r.id::text FROM checks c
+			JOIN resources r ON r.host_id IS NULL AND r.kind = 'check' AND r.external_id = c.id::text AND r.removed_at IS NULL
+			WHERE c.app_id = ANY($1::uuid[])`, checked)
+		if err != nil {
+			return err
+		}
+		var appID, resourceID string
+		if _, err := pgx.ForEachRow(rows, []any{&appID, &resourceID}, func() error {
+			health[appID], ids = resourceID, append(ids, resourceID)
+			return nil
+		}); err != nil {
+			return err
 		}
 	}
 	if len(ids) == 0 {
@@ -254,15 +281,19 @@ func (s *Service) describe(ctx context.Context, apps []clientmsg.App) error {
 	}
 	for i := range apps {
 		a := &apps[i]
-		l, ok := resources[a.ResourceID]
+		id := a.ResourceID
+		if l, ok := resources[id]; ok && a.Version == "" && l.kind == domain.KindContainer {
+			a.Version = imageTag(l.image)
+		}
+		if a.HealthURL != "" {
+			id = health[a.ID]
+		}
+		l, ok := resources[id]
 		if !ok {
 			continue
 		}
 		a.Status, a.StatusSince = l.status, l.since
-		if a.Version == "" && l.kind == domain.KindContainer {
-			a.Version = imageTag(l.image)
-		}
-		if a.UptimePercent, err = s.uptime(ctx, a.ResourceID, l); err != nil {
+		if a.UptimePercent, err = s.uptime(ctx, id, l); err != nil {
 			return err
 		}
 	}
@@ -294,6 +325,15 @@ func (s *Service) SaveApp(ctx context.Context, a clientmsg.App) (clientmsg.App, 
 	if err := validApp(&a); err != nil {
 		return a, err
 	}
+	health := clientmsg.Check{Type: CheckHTTP, Target: a.HealthURL, Enabled: true}
+	if a.HealthURL != "" {
+		// Judged like any check; the name is the app's, which is already valid.
+		health.Name = "health"
+		if err := validCheck(&health, s.BlockPrivateTargets); err != nil {
+			return a, err
+		}
+	}
+	health.Name = a.Name
 	if a.ID != "" {
 		if err := store.ParseID(a.ID); err != nil {
 			return a, err
@@ -356,6 +396,10 @@ func (s *Service) SaveApp(ctx context.Context, a clientmsg.App) (clientmsg.App, 
 		if saved, err = pgx.CollectExactlyOneRow(rows, scanApp); err != nil {
 			return err
 		}
+		if err := s.syncHealthCheck(ctx, tx, saved.ID, health, out); err != nil {
+			return err
+		}
+		saved.HealthURL = health.Target
 		out.add(clientmsg.AppsChanged, nil)
 		return nil
 	})
@@ -373,6 +417,13 @@ func (s *Service) RemoveApp(ctx context.Context, id string) error {
 		return err
 	}
 	return s.inTx(ctx, func(tx pgx.Tx, out *changes) error {
+		// Not while a save of this app adds its check.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('apps', 0))`); err != nil {
+			return err
+		}
+		if err := s.syncHealthCheck(ctx, tx, id, clientmsg.Check{}, out); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `DELETE FROM apps WHERE id = $1`, id)
 		if err != nil {
 			return err
@@ -383,6 +434,39 @@ func (s *Service) RemoveApp(ctx context.Context, id string) error {
 		out.add(clientmsg.AppsChanged, nil)
 		return nil
 	})
+}
+
+// syncHealthCheck makes the check of an app probe the target of c under its
+// name; an empty target removes the check.
+func (s *Service) syncHealthCheck(ctx context.Context, tx pgx.Tx, appID string, c clientmsg.Check, out *changes) error {
+	var name, target string
+	err := tx.QueryRow(ctx, `SELECT id::text, name, definition->>'target' FROM checks WHERE app_id = $1 FOR UPDATE`, appID).
+		Scan(&c.ID, &name, &target)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	switch {
+	case c.Target == "":
+		if c.ID == "" {
+			return nil
+		}
+		return s.removeCheck(ctx, tx, c.ID, out)
+	case c.ID == "" || c.Target != target:
+		return s.writeCheck(ctx, tx, &c, appID, out)
+	case c.Name == name:
+		return nil // an unchanged target keeps its status and incident
+	}
+	if _, err := tx.Exec(ctx, `UPDATE checks SET name = $2 WHERE id = $1`, c.ID, c.Name); err != nil {
+		return err
+	}
+	r := domain.Resource{Kind: domain.KindCheck, ExternalID: c.ID, Name: c.Name}
+	if err := tx.QueryRow(ctx, `UPDATE resources SET name = $2
+		WHERE host_id IS NULL AND kind = 'check' AND external_id = $1 RETURNING id::text, status, attributes`, c.ID, c.Name).
+		Scan(&r.ID, &r.Status, &r.Attributes); err != nil {
+		return err
+	}
+	out.add(clientmsg.ResourceUpserted, r)
+	return nil
 }
 
 // AppSuggestions lists the routes with a url that is not in the catalog.
@@ -453,7 +537,9 @@ func (s *Service) appsAffected(ctx context.Context, out changes) bool {
 		return false
 	}
 	var affected bool
-	err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM apps a JOIN resources r ON r.id = a.resource_id
+	err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM checks c JOIN resources r ON r.host_id IS NULL
+			AND r.kind = 'check' AND r.external_id = c.id::text WHERE c.app_id IS NOT NULL AND r.id = ANY($1::uuid[]))
+		OR EXISTS (SELECT 1 FROM apps a JOIN resources r ON r.id = a.resource_id
 		WHERE r.id = ANY($1::uuid[]) OR r.host_id = ANY($2::uuid[])
 		OR EXISTS (SELECT 1 FROM resources s WHERE s.id = ANY($1::uuid[]) AND s.host_id = r.host_id
 			AND (s.kind = 'system' OR s.kind = 'service' AND r.kind = 'route' AND s.external_id = r.attributes->>'service')))`, resources, hosts).Scan(&affected)
