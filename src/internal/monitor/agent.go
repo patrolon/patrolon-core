@@ -183,6 +183,10 @@ func (s *Service) Inventory(ctx context.Context, hostID string, snap agentmsg.In
 	}
 	return s.inTx(ctx, func(tx pgx.Tx, out *changes) error {
 		seen := []string{}
+		tracked, err := trackedStates(ctx, tx, hostID)
+		if err != nil {
+			return err
+		}
 		for _, r := range snap.Resources {
 			_, nas := nasKinds[r.Kind]
 			switch {
@@ -219,6 +223,9 @@ func (s *Service) Inventory(ctx context.Context, hostID string, snap agentmsg.In
 			}
 			if nas {
 				if err := s.observeNAS(ctx, tx, r, out); err != nil {
+					return err
+				}
+				if err := s.observeTraefik(ctx, tx, r, tracked, out); err != nil {
 					return err
 				}
 			}

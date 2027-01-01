@@ -25,7 +25,9 @@ import (
 
 const (
 	clientReadLimit = 64 << 10
-	requestTimeout  = 30 * time.Second
+	// Only the administrator sends app icons.
+	adminReadLimit = clientReadLimit + 2*clientmsg.MaxAppIconBytes
+	requestTimeout = 30 * time.Second
 )
 
 // API answers the requests of paired devices and the administrator.
@@ -47,6 +49,7 @@ var adminOnly = []string{
 	clientmsg.ChannelsTest, clientmsg.APIKeysCreate, clientmsg.APIKeysList, clientmsg.APIKeysRevoke,
 	clientmsg.PresenceList, clientmsg.DevicesList, clientmsg.AgentsList, clientmsg.AgentsRemove,
 	clientmsg.IntegrationsCreate, clientmsg.IntegrationsRemove,
+	clientmsg.AppsSave, clientmsg.AppsRemove, clientmsg.AppsSuggestions,
 }
 
 var (
@@ -139,6 +142,26 @@ func (a *API) handle(ctx context.Context, who auth.Identity, msgType string, raw
 				return nil, err
 			}
 			return nil, store.Audit(ctx, a.DB, who.ID, "integrations.remove", p.ID)
+		})
+	case clientmsg.AppsList:
+		return a.Monitor.Apps(ctx)
+	case clientmsg.AppsSuggestions:
+		items, err := a.Monitor.AppSuggestions(ctx)
+		return list(items, ""), err
+	case clientmsg.AppsSave:
+		return call(raw, func(p clientmsg.App) (any, error) {
+			saved, err := a.Monitor.SaveApp(ctx, p)
+			if err != nil {
+				return nil, err
+			}
+			return saved, store.Audit(ctx, a.DB, who.ID, "apps.save", saved.ID)
+		})
+	case clientmsg.AppsRemove:
+		return call(raw, func(p clientmsg.IDRequest) (any, error) {
+			if err := a.Monitor.RemoveApp(ctx, p.ID); err != nil {
+				return nil, err
+			}
+			return nil, store.Audit(ctx, a.DB, who.ID, "apps.remove", p.ID)
 		})
 	case clientmsg.EventsList:
 		return call(raw, func(p clientmsg.PageRequest) (any, error) {
@@ -402,7 +425,11 @@ func ended(who auth.Identity) bool {
 
 // ServeStream runs the connection of a device or administrator until it ends.
 func (a *API) ServeStream(ctx context.Context, conn *websocket.Conn, who auth.Identity, ip string) {
-	conn.SetReadLimit(clientReadLimit)
+	if who.Kind == auth.KindAdmin {
+		conn.SetReadLimit(adminReadLimit)
+	} else {
+		conn.SetReadLimit(clientReadLimit)
+	}
 	client := a.Hub.Join(ctx, conn, wshub.Info{ID: who.ID, Kind: who.Kind, Name: who.Name, Platform: who.Platform, IP: ip})
 	a.seen(ctx, who)
 	done := make(chan struct{})

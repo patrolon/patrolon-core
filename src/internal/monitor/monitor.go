@@ -51,6 +51,7 @@ type Service struct {
 
 	mu           sync.Mutex
 	availability map[clientmsg.AvailabilityRequest]cachedAvailability
+	uptimes      map[string]cachedUptime
 	partitions   map[string]bool
 	dirty        time.Time // oldest sample since the last rollup
 }
@@ -76,6 +77,9 @@ func (s *Service) inTx(ctx context.Context, fn func(tx pgx.Tx, out *changes) err
 	for _, c := range out {
 		s.Pub.Publish(c.msgType, c.payload)
 	}
+	if s.appsAffected(ctx, out) {
+		s.Pub.Publish(clientmsg.AppsChanged, nil)
+	}
 	return nil
 }
 
@@ -98,6 +102,10 @@ const (
 	fpPoolUsage = "poolusage"
 	fpDriveTemp = "drivetemp"
 	fpSystem    = "system"
+	// Traefik resources; the rest is a resource id.
+	fpRoute   = "route"
+	fpService = "service"
+	fpCert    = "cert"
 	// The rest is an integration id.
 	fpIntegration = "integration"
 )
@@ -120,6 +128,9 @@ var rules = map[string]incident.Rule{
 	fpPoolUsage:   incident.ThresholdRule,
 	fpDriveTemp:   incident.ThresholdRule,
 	fpSystem:      {OpenStreak: 1, OpenDelay: unreachableAfter, RecoverStreak: 1},
+	fpRoute:       incident.OfflineRule,
+	fpService:     incident.OfflineRule,
+	fpCert:        incident.OfflineRule,
 }
 
 // target is what a fingerprint points at.
@@ -255,7 +266,7 @@ func lookup(ctx context.Context, tx pgx.Tx, fingerprint string) (t target, offli
 	var hostID, status string
 	switch prefix {
 	case fpContainer, fpDisk, fpCheck, fpCustom, fpUPS, fpUPSData,
-		fpPool, fpPoolScan, fpPoolUsage, fpDriveTemp, fpSystem:
+		fpPool, fpPoolScan, fpPoolUsage, fpDriveTemp, fpSystem, fpRoute, fpService, fpCert:
 		err = tx.QueryRow(ctx, `SELECT coalesce(r.host_id::text, ''), coalesce(h.status, '')
 			FROM resources r LEFT JOIN hosts h ON h.id = r.host_id WHERE r.id = $1 AND r.removed_at IS NULL`, id).Scan(&hostID, &status)
 		t = resourceTarget(prefix, hostID, id)
