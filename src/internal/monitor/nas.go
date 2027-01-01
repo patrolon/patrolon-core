@@ -30,6 +30,8 @@ var nasKinds = map[domain.ResourceKind]struct {
 	domain.KindRoute:       {agentmsg.MaxRoutes, domain.RoutePrefix},
 	domain.KindService:     {agentmsg.MaxServices, domain.ServicePrefix},
 	domain.KindCertificate: {agentmsg.MaxCertificates, domain.CertPrefix},
+
+	domain.KindSpeedtest: {1, domain.SpeedtestExternalID},
 }
 
 // checkNASLimits rejects a snapshot with too many resources of one kind.
@@ -47,7 +49,7 @@ func checkNASLimits(resources []domain.Resource) error {
 
 func validNASID(r domain.Resource) bool {
 	k := nasKinds[r.Kind]
-	if r.Kind == domain.KindSystem {
+	if r.Kind == domain.KindSystem || r.Kind == domain.KindSpeedtest {
 		return r.ExternalID == k.prefix
 	}
 	return strings.HasPrefix(r.ExternalID, k.prefix) && len(r.ExternalID) > len(k.prefix)
@@ -81,6 +83,14 @@ func nasStatus(r domain.Resource) domain.Status {
 			return domain.StatusDown
 		}
 		return domain.StatusUnknown
+	case domain.KindSpeedtest:
+		switch r.Attributes[domain.SpeedtestReason] {
+		case domain.SpeedtestReasonFailed:
+			return domain.StatusDown
+		case domain.SpeedtestReasonSlow, domain.SpeedtestReasonStale:
+			return domain.StatusDegraded
+		}
+		return validStatus(r.Status)
 	}
 	return traefikStatus(r, time.Now())
 }
@@ -116,6 +126,18 @@ func (s *Service) observeNAS(ctx context.Context, tx pgx.Tx, r domain.Resource, 
 				"The API of " + r.Name + " cannot be read",
 			})
 		}
+	case domain.KindSpeedtest:
+		// One rule per reason, so that a change of reason changes the title.
+		if r.Status != domain.StatusUnknown {
+			for _, c := range []struct{ reason, prefix, title string }{
+				{domain.SpeedtestReasonFailed, fpSpeedFailed, "Speed test of " + r.Name + " failed"},
+				{domain.SpeedtestReasonSlow, fpSpeedSlow, "Internet speed of " + r.Name + " is below the threshold"},
+				{domain.SpeedtestReasonStale, fpSpeedStale, "No recent speed test result from " + r.Name},
+			} {
+				bad := r.Status != domain.StatusHealthy && r.Attributes[domain.SpeedtestReason] == c.reason
+				checks = append(checks, check{c.prefix, bad, domain.SeverityWarning, c.title})
+			}
+		}
 	}
 	for _, c := range checks {
 		sig := incident.Signal{At: time.Now(), Obs: incident.Good}
@@ -146,6 +168,8 @@ func removalPrefixes(kind domain.ResourceKind) []string {
 		return []string{fpService}
 	case domain.KindCertificate:
 		return []string{fpCert}
+	case domain.KindSpeedtest:
+		return []string{fpSpeedFailed, fpSpeedSlow, fpSpeedStale}
 	case domain.KindAlert:
 		return nil
 	}

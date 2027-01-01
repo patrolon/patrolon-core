@@ -27,12 +27,12 @@ const (
 	maxLatest    = 100
 )
 
-// usable drops samples outside the raw retention and non finite values.
-func usable(m *domain.MetricSample, now time.Time) bool {
+// usable drops samples older than maxAge and non finite values.
+func usable(m *domain.MetricSample, now time.Time, maxAge time.Duration) bool {
 	if m.At.IsZero() {
 		m.At = now
 	}
-	if m.At.Before(now.Add(-rawRetention)) || m.At.After(now.Add(5*time.Minute)) {
+	if m.At.Before(now.Add(-maxAge)) || m.At.After(now.Add(5*time.Minute)) {
 		return false
 	}
 	values := map[string]float64{}
@@ -82,7 +82,7 @@ func (s *Service) writeSamples(ctx context.Context, samples []domain.MetricSampl
 	latest := map[string]domain.MetricSample{}
 	var oldest time.Time
 	for _, m := range samples {
-		if !usable(&m, now) {
+		if !usable(&m, now, rawRetention) {
 			continue
 		}
 		if err := s.ensurePartition(ctx, m.At); err != nil {
@@ -112,6 +112,63 @@ func (s *Service) writeSamples(ctx context.Context, samples []domain.MetricSampl
 	s.mu.Unlock()
 	for _, m := range latest {
 		s.Pub.Publish(clientmsg.MetricsSample, m)
+	}
+	return nil
+}
+
+// writeHistory stores samples older than the raw retention straight into the
+// rollups, up to the longest retention. Their EntityID is already a Core id.
+// Sending one again changes nothing.
+func (s *Service) writeHistory(ctx context.Context, samples []domain.MetricSample, now time.Time) error {
+	type bucket struct {
+		entity     string
+		resolution int
+		at         time.Time
+	}
+	type stats struct{ lo, sum, hi, n float64 }
+	buckets := map[bucket]map[string]*stats{}
+	for _, m := range samples {
+		if !usable(&m, now, quarterKeep) {
+			continue
+		}
+		for _, res := range []struct {
+			size, keep time.Duration
+		}{{time.Minute, minuteKeep}, {15 * time.Minute, quarterKeep}} {
+			if m.At.Before(now.Add(-res.keep)) {
+				continue
+			}
+			b := bucket{m.EntityID, int(res.size.Seconds()), m.At.UTC().Truncate(res.size)}
+			if buckets[b] == nil {
+				buckets[b] = map[string]*stats{}
+			}
+			for k, v := range m.Values {
+				st := buckets[b][k]
+				if st == nil {
+					st = &stats{lo: v, hi: v}
+					buckets[b][k] = st
+				}
+				st.lo, st.hi, st.sum, st.n = min(st.lo, v), max(st.hi, v), st.sum+v, st.n+1
+			}
+		}
+	}
+	if len(buckets) == 0 {
+		return nil
+	}
+	batch := &pgx.Batch{}
+	for b, values := range buckets {
+		lo, mean, hi := map[string]float64{}, map[string]float64{}, map[string]float64{}
+		for k, st := range values {
+			lo[k], mean[k], hi[k] = st.lo, st.sum/st.n, st.hi
+		}
+		batch.Queue(`INSERT INTO metric_rollups (entity_id, resolution, at, min_values, avg_values, max_values)
+			VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (entity_id, resolution, at) DO UPDATE
+			SET min_values = excluded.min_values, avg_values = excluded.avg_values, max_values = excluded.max_values`,
+			b.entity, b.resolution, b.at, lo, mean, hi)
+	}
+	if err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		return tx.SendBatch(ctx, batch).Close()
+	}); err != nil {
+		return fmt.Errorf("write metric history: %w", err)
 	}
 	return nil
 }
@@ -163,6 +220,8 @@ func (s *Service) Metrics(ctx context.Context, hostID string, samples []domain.M
 		byExternal[r.ExternalID] = r
 	}
 
+	now := time.Now()
+	var history []domain.MetricSample
 	var readings []reading
 	accepted := make([]domain.MetricSample, 0, len(samples))
 	for _, m := range samples {
@@ -176,6 +235,11 @@ func (s *Service) Metrics(ctx context.Context, hostID string, samples []domain.M
 				continue
 			}
 			m.EntityID = r.ID
+			// A speed test is dated with the time it ran, which may be long ago.
+			if r.Kind == domain.KindSpeedtest && !m.At.IsZero() && m.At.Before(now.Add(-rawRetention)) {
+				history = append(history, m)
+				continue
+			}
 			if v, ok := m.Values[domain.MetricDiskPercent]; ok && r.Kind == domain.KindDisk {
 				readings = append(readings, reading{
 					resourceTarget(fpDisk, host.ID, r.ID), m.At, v, s.Thresholds.Disk,
@@ -198,6 +262,9 @@ func (s *Service) Metrics(ctx context.Context, hostID string, samples []domain.M
 		accepted = append(accepted, m)
 	}
 	if err := s.writeSamples(ctx, accepted); err != nil {
+		return err
+	}
+	if err := s.writeHistory(ctx, history, now); err != nil {
 		return err
 	}
 	return s.evaluate(ctx, readings)

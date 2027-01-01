@@ -106,6 +106,10 @@ const (
 	fpRoute   = "route"
 	fpService = "service"
 	fpCert    = "cert"
+	// Speed test resource, one prefix per reason; the rest is a resource id.
+	fpSpeedFailed = "speedfailed"
+	fpSpeedSlow   = "speedslow"
+	fpSpeedStale  = "speedstale"
 	// The rest is an integration id.
 	fpIntegration = "integration"
 )
@@ -131,6 +135,9 @@ var rules = map[string]incident.Rule{
 	fpRoute:       incident.OfflineRule,
 	fpService:     incident.OfflineRule,
 	fpCert:        incident.OfflineRule,
+	fpSpeedFailed: incident.OfflineRule,
+	fpSpeedSlow:   incident.OfflineRule,
+	fpSpeedStale:  incident.OfflineRule,
 }
 
 // target is what a fingerprint points at.
