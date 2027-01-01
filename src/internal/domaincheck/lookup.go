@@ -68,6 +68,9 @@ type Result struct {
 	Certificate  *Certificate
 	A, AAAA      []string
 	MX, NS       []string
+	// Icon is a data URI, empty when the site has none. It is optional, so a
+	// failure to read it is no problem.
+	Icon *string
 	// Problems says what failed.
 	Problems []string
 }
@@ -81,6 +84,7 @@ func (c *Client) Lookup(ctx context.Context, name string) Result {
 	wg.Go(func() { r.Registration, regErr = c.registration(ctx, Registered(name)) })
 	wg.Go(func() { r.Certificate, certErr = c.certificate(ctx, name) })
 	wg.Go(func() { dnsErr = c.records(ctx, name, &r) })
+	wg.Go(func() { r.Icon = c.icon(ctx, name) })
 	wg.Wait()
 	for _, p := range []struct {
 		what string
