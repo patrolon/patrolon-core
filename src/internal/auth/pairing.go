@@ -278,13 +278,14 @@ func (r *Registry) RevokeDevice(ctx context.Context, id, actor string) error {
 
 // Agents lists enrolled agents.
 func (r *Registry) Agents(ctx context.Context) ([]clientmsg.Agent, error) {
-	rows, err := r.DB.Query(ctx, `SELECT a.id::text, coalesce(h.name, ''), a.version, a.last_seen_at
+	// hosts_agent_idx is unique, so the join yields one row per agent.
+	rows, err := r.DB.Query(ctx, `SELECT a.id::text, coalesce(h.name, ''), coalesce(h.os, ''), a.version, a.last_seen_at
 		FROM agents a LEFT JOIN hosts h ON h.agent_id = a.id ORDER BY a.created_at`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (a clientmsg.Agent, err error) {
-		err = row.Scan(&a.ID, &a.Name, &a.Version, &a.LastSeen)
+		err = row.Scan(&a.ID, &a.Name, &a.OS, &a.Version, &a.LastSeen)
 		return a, err
 	})
 }
