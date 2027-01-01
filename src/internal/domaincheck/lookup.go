@@ -104,19 +104,33 @@ func (c *Client) certificate(ctx context.Context, name string) (*Certificate, er
 		return nil, errors.New("port 443 is not reachable")
 	}
 	defer func() { _ = conn.Close() }()
-	secure := tls.Client(conn, &tls.Config{ServerName: name, InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}) //nolint:gosec // only its dates are read
-	if err := secure.HandshakeContext(ctx); err != nil {
-		return nil, errors.New("no certificate on port 443")
-	}
-	certs := secure.ConnectionState().PeerCertificates
-	if len(certs) == 0 {
-		return nil, errors.New("no certificate on port 443")
+	certs, err := peerCertificates(ctx, conn, name, c.RootCAs)
+	if err != nil {
+		return nil, err
 	}
 	issuer := certs[0].Issuer.CommonName
 	if org := certs[0].Issuer.Organization; len(org) > 0 {
 		issuer = strings.TrimSpace(org[0] + " " + issuer)
 	}
 	return &Certificate{Expires: certs[0].NotAfter.UTC(), Issuer: Clean(issuer)}, nil
+}
+
+// peerCertificates shakes hands with full verification. A certificate that
+// fails it is returned too, by the verification error itself.
+func peerCertificates(ctx context.Context, conn net.Conn, name string, roots *x509.CertPool) ([]*x509.Certificate, error) {
+	secure := tls.Client(conn, &tls.Config{ServerName: name, RootCAs: roots, MinVersion: tls.VersionTLS12})
+	var certs []*x509.Certificate
+	var invalid *tls.CertificateVerificationError
+	switch err := secure.HandshakeContext(ctx); {
+	case err == nil:
+		certs = secure.ConnectionState().PeerCertificates
+	case errors.As(err, &invalid):
+		certs = invalid.UnverifiedCertificates
+	}
+	if len(certs) == 0 {
+		return nil, errors.New("no certificate on port 443")
+	}
+	return certs, nil
 }
 
 // records fills the DNS fields. An answer without records is an empty list; a
