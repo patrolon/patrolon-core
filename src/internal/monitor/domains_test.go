@@ -104,6 +104,7 @@ func TestDomains(t *testing.T) {
 		Registration: &domaincheck.Registration{Registrar: "Reg, Inc.", Expires: published, Source: clientmsg.DomainExpiryRDAP},
 		Certificate:  &domaincheck.Certificate{Expires: now.Add(2 * day), Issuer: "CA 1"},
 		A:            []string{"1.1.1.1"}, AAAA: []string{}, MX: []string{}, NS: []string{"ns1.example.net"},
+		Icon: new("data:image/png;base64,iVBORw0KGgo="),
 	}
 	check := func(r domaincheck.Result) clientmsg.Domain {
 		t.Helper()
@@ -135,7 +136,7 @@ func TestDomains(t *testing.T) {
 
 	// A failed check keeps what was known and reports no change.
 	got = check(domaincheck.Result{Problems: []string{"dns: no answer"}})
-	if got.Registrar != "Reg, Inc." || len(got.NS) != 1 || got.Problem == "" || got.CertExpiresAt == nil ||
+	if got.Registrar != "Reg, Inc." || len(got.NS) != 1 || got.Problem == "" || got.CertExpiresAt == nil || got.Icon != *first.Icon ||
 		len(history()) != 0 || open() != 2 {
 		t.Fatalf("after failure = %+v", got)
 	}

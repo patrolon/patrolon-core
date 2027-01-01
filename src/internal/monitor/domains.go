@@ -26,11 +26,14 @@ import (
 const (
 	maxDomains       = 100
 	maxDomainChanges = 200
-	maxSuggestions   = 200
-	domainWorkers    = 4
-	domainInterval   = 12 * time.Hour
-	refreshGap       = 10 * time.Minute
-	domainTimeout    = 40 * time.Second
+	// maxDomainIconBytes bounds all icons together: domains.list returns them in
+	// one message.
+	maxDomainIconBytes = 4 << 20
+	maxSuggestions     = 200
+	domainWorkers      = 4
+	domainInterval     = 12 * time.Hour
+	refreshGap         = 10 * time.Minute
+	domainTimeout      = 40 * time.Second
 	// A claimed check that records nothing is due again after this.
 	domainLease = 5 * time.Minute
 	// rdapHold is how long an RDAP date outlasts WHOIS answers.
@@ -85,6 +88,7 @@ type facts struct {
 	MX          []string                                   `json:"mx"`
 	NS          []string                                   `json:"ns"`
 	Problem     string                                     `json:"problem,omitempty"`
+	Icon        string                                     `json:"icon,omitempty"`
 }
 
 type domainRow struct {
@@ -117,7 +121,7 @@ func (d domainRow) view(now time.Time) clientmsg.Domain {
 	out := clientmsg.Domain{
 		ID: d.ID, Name: d.Name, Status: domain.StatusHealthy, Registrar: f.Registrar,
 		CertExpiresAt: f.CertExpires, CertIssuer: f.CertIssuer,
-		A: f.A, AAAA: f.AAAA, MX: f.MX, NS: f.NS, CheckedAt: d.CheckedAt, Problem: f.Problem,
+		A: f.A, AAAA: f.AAAA, MX: f.MX, NS: f.NS, CheckedAt: d.CheckedAt, Problem: f.Problem, Icon: f.Icon,
 	}
 	out.ExpiresAt, out.Source = d.expiry()
 	within := func(t *time.Time, span time.Duration) bool { return t != nil && t.Sub(now) <= span }
@@ -154,8 +158,14 @@ func (s *Service) Domains(ctx context.Context) ([]clientmsg.Domain, error) {
 	list, err := pgx.CollectRows(rows, scanDomain)
 	now := time.Now()
 	out := make([]clientmsg.Domain, 0, len(list))
+	icons := 0
 	for _, d := range list {
-		out = append(out, d.view(now))
+		v := d.view(now)
+		if icons+len(v.Icon) > maxDomainIconBytes {
+			v.Icon = ""
+		}
+		icons += len(v.Icon)
+		out = append(out, v)
 	}
 	return out, err
 }
@@ -409,6 +419,10 @@ func merge(old facts, r domaincheck.Result, now time.Time) (facts, []clientmsg.D
 			add(l.field, l.old, l.read)
 		}
 		*l.into = l.read
+	}
+	// The icon is decoration: its changes are not recorded.
+	if r.Icon != nil {
+		f.Icon = *r.Icon
 	}
 	f.Problem = domaincheck.Clean(strings.Join(r.Problems, "; "))
 	return f, changed
