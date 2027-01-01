@@ -91,7 +91,7 @@ Image: `ghcr.io/patrolon/patrolon-core`. Release images carry an SBOM and build 
 
 ```sh
 cosign verify ghcr.io/patrolon/patrolon-core:0.0.3 \
-  --certificate-identity https://github.com/patrolon/patrolon-core/.github/workflows/ci.yml@refs/tags/v0.0.3 \
+  --certificate-identity-regexp '^https://github\.com/patrolon/patrolon-core/\.github/workflows/ci\.yml@refs/(heads/main|tags/v.+)$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
@@ -100,6 +100,12 @@ cosign verify ghcr.io/patrolon/patrolon-core:0.0.3 \
 ## 🧪 Development
 
 `make dev` starts it. More in the **[development guide](https://patrolon.dev/docs/en/development.html)**.
+
+## 🏷️ Releasing
+
+Merge a pull request. When it changes what is shipped (`feat`, `fix`, `perf`,
+`refactor`, `revert` or a dependency update), CI releases the next patch version
+of the image and tags it.
 
 ## ⚖️ License
 
