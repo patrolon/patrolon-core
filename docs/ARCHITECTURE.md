@@ -363,3 +363,10 @@ Her worker yalnız kendi deposuna yazar ve commit atmaz. Her faz sonunda reviewe
 - Traefik agent `route`, `service`, `certificate` ve `system` kaynakları yollar. Durumu Core türetir: servis `serversUp=0` down (critical), kısmi degraded (warning); router hatası warning; sertifika bitimine <14 gün warning, <3 gün veya geçmiş critical. Kaynak başına tek incident.
 - `apps` kataloğu: `apps.list` cihaz ve yönetici; `save`, `remove`, `suggestions` yalnız yönetici. Core `url`'e istek atmaz. Durum ve uptime yalnız bağlı route (servisiyle birlikte en kötüsü), check veya container'dan gelir.
 - Tüm ikonlar toplam en fazla 4 MiB; yönetici WebSocket okuma sınırı 192 KiB.
+
+## 22. Speedtest Tracker
+
+- Speedtest agent `system` ve tek `speedtest` kaynağı yollar. `reason=failed` down, `slow` ve `stale` degraded; üçü de warning olay. Her reason ayrı kuraldır, böylece başlık nedenle birlikte değişir; sağlıklı sonuç kapatır. `system` down, entegrasyona erişilemiyor olayıdır.
+- `speedtest` kaynağı özet kaynak sayımlarına girmez.
+- Metrikler testin kendi zamanıyla gelir. Yalnız bu kaynak için 24 saatten eski örnekler (30 güne kadar) ham tabloya değil doğrudan rollup'lara yazılır (7 günden eskiler yalnız 15 dakikalık). Agent envanteri metriklerden önce yollamalıdır.
+- Geçmiş `metrics.query` ile kaynak id'si üzerinden alınır.

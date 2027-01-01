@@ -295,9 +295,9 @@ func ActiveIncidents(ctx context.Context, db DB) ([]domain.Incident, error) {
 func StatusCounts(ctx context.Context, db DB, resources bool) (map[domain.Status]int, error) {
 	sql := `SELECT status, count(*) FROM hosts GROUP BY status`
 	if resources {
-		// Alerts and system information are not things that run.
+		// Alerts, system information and speed test results are not things that run.
 		sql = `SELECT status, count(*) FROM resources WHERE removed_at IS NULL
-			AND kind NOT IN ('alert', 'system') GROUP BY status`
+			AND kind NOT IN ('alert', 'system', 'speedtest') GROUP BY status`
 	}
 	rows, err := db.Query(ctx, sql)
 	if err != nil {
