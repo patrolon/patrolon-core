@@ -357,3 +357,9 @@ Her worker yalnız kendi deposuna yazar ve commit atmaz. Her faz sonunda reviewe
 - Custom kaynak `DELETE /api/v1/ingest/resources/{externalId}` ile silinir; API anahtarı başına 500 kaynak sınırı vardır.
 - iOS push çözümü Notification Service Extension ile, Android'de `FirebaseMessagingService` ile yapılır. Şifreli alanın adı `ciphertext`.
 - Açık: push içeriğinde sürüm ve anahtar numarası alanları sözleşmede yok; Core bildirim metinleri yalnız İngilizce; etkin olmayan profilde push token yenilemesi yapılmaz.
+
+## 21. Traefik ve uygulama kataloğu
+
+- Traefik agent `route`, `service`, `certificate` ve `system` kaynakları yollar. Durumu Core türetir: servis `serversUp=0` down (critical), kısmi degraded (warning); router hatası warning; sertifika bitimine <14 gün warning, <3 gün veya geçmiş critical. Kaynak başına tek incident.
+- `apps` kataloğu: `apps.list` cihaz ve yönetici; `save`, `remove`, `suggestions` yalnız yönetici. Core `url`'e istek atmaz. Durum ve uptime yalnız bağlı route (servisiyle birlikte en kötüsü), check veya container'dan gelir.
+- Tüm ikonlar toplam en fazla 4 MiB; yönetici WebSocket okuma sınırı 192 KiB.

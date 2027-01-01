@@ -15,8 +15,8 @@ import (
 	"github.com/patrolon/patrolon-core/src/internal/store"
 )
 
-// What a NAS agent reports beyond containers and file systems: the limit per
-// snapshot and the prefix of the external id, which keeps the ids of the kinds
+// What the NAS and Traefik agents report beyond containers and file systems:
+// the limit per snapshot and the prefix of the external id, which keeps the ids of the kinds
 // apart. All of it is untrusted.
 var nasKinds = map[domain.ResourceKind]struct {
 	limit  int
@@ -26,6 +26,10 @@ var nasKinds = map[domain.ResourceKind]struct {
 	domain.KindDrive:  {agentmsg.MaxDrives, domain.DrivePrefix},
 	domain.KindAlert:  {agentmsg.MaxAlerts, domain.AlertPrefix},
 	domain.KindSystem: {agentmsg.MaxSystems, domain.SystemExternalID},
+
+	domain.KindRoute:       {agentmsg.MaxRoutes, domain.RoutePrefix},
+	domain.KindService:     {agentmsg.MaxServices, domain.ServicePrefix},
+	domain.KindCertificate: {agentmsg.MaxCertificates, domain.CertPrefix},
 }
 
 // checkNASLimits rejects a snapshot with too many resources of one kind.
@@ -78,7 +82,7 @@ func nasStatus(r domain.Resource) domain.Status {
 		}
 		return domain.StatusUnknown
 	}
-	return validStatus(r.Status)
+	return traefikStatus(r, time.Now())
 }
 
 // observeNAS judges the state a snapshot reports. Alerts of the NAS are only
@@ -136,6 +140,12 @@ func removalPrefixes(kind domain.ResourceKind) []string {
 		return []string{fpDriveTemp}
 	case domain.KindSystem:
 		return []string{fpSystem}
+	case domain.KindRoute:
+		return []string{fpRoute}
+	case domain.KindService:
+		return []string{fpService}
+	case domain.KindCertificate:
+		return []string{fpCert}
 	case domain.KindAlert:
 		return nil
 	}
