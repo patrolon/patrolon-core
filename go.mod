@@ -7,7 +7,7 @@ require (
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.14.0
-	github.com/patrolon/patrolon-protocol v0.0.3-0.20270101105022-5f6b85221ec2
+	github.com/patrolon/patrolon-protocol v0.0.3
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	golang.org/x/crypto v0.62.0
 )
